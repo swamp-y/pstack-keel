@@ -1,0 +1,263 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D2-OUT Outbound HTTP Client Single-Owner Construction Guard (stdlib only).
+// Raw `&http.Client{}`, `new(http.Client)`, zero-value `var c http.Client`, struct value fields
+// of type `http.Client`, `http.DefaultClient`, and package-level `http.Get`/`Post`/`PostForm`/`Head`
+// bypass shared timeout, connection-pool (`DefaultTransport.Clone()`), and SSRF (`Proxy: nil` +
+// dial-time IP validation) chassis defaults.
+// Pointer fields/params (`*http.Client`) injected from the outbound chassis pass automatically.
+
+// TODO: set to the chassis directories allowed to construct `*http.Client` instances.
+var allowedHTTPClientOwnerDirs = []string{
+	"internal/platform/httpclient",
+	"internal/platform/safehttp",
+}
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyHTTPClientOwnerBaseline = map[string]int{}
+
+func TestHTTPClientConstructionOnlyInChassis(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanHTTPClientConstructions(root, allowedHTTPClientOwnerDirs)
+	if err != nil {
+		t.Fatalf("scan http.Client constructions: %v", err)
+	}
+	problems := compareHTTPClientBaseline(actual, legacyHTTPClientOwnerBaseline)
+	if len(problems) > 0 {
+		t.Fatalf("D2-OUT direct http.Client construction outside outbound chassis (inject *http.Client from platform httpclient/safehttp):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestHTTPClientConstructionDetectsPlantedViolations(t *testing.T) {
+	const planted = `package sample
+
+import stdhttp "net/http"
+
+type badEmbed struct {
+	client stdhttp.Client
+}
+
+type goodInjected struct {
+	client *stdhttp.Client
+}
+
+func badCalls() {
+	_ = &stdhttp.Client{}
+	_ = new((stdhttp.Client))
+	var zero stdhttp.Client
+	_ = zero
+	_ = make([]stdhttp.Client, 1)
+	_ = stdhttp.DefaultClient
+	_, _ = stdhttp.Get("https://example.com")
+}
+`
+	lines, err := parseHTTPClientConstructionLines("planted.go", planted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lines, []int{5, 14, 15, 16, 18, 19, 20}) {
+		t.Fatalf("expected planted http.Client violations on lines [5 14 15 16 18 19 20], got %v", lines)
+	}
+	problems := compareHTTPClientBaseline(
+		map[string][]int{"internal/order/service.go": {14}},
+		map[string]int{"internal/legacy/old.go": 1},
+	)
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func scanHTTPClientConstructions(moduleRoot string, allowedDirs []string) (map[string][]int, error) {
+	hits := map[string][]int{}
+	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" || name == "node_modules" || name == "testdata" {
+				return filepath.SkipDir
+			}
+			relDir, relErr := filepath.Rel(moduleRoot, path)
+			if relErr == nil && slices.Contains(allowedDirs, filepath.ToSlash(relDir)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		lines, err := parseHTTPClientConstructionLines(path, nil)
+		if err != nil {
+			return err
+		}
+		if len(lines) > 0 {
+			rel, _ := filepath.Rel(moduleRoot, path)
+			hits[filepath.ToSlash(rel)] = lines
+		}
+		return nil
+	})
+	return hits, err
+}
+
+func parseHTTPClientConstructionLines(filename string, src any) ([]int, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	importNames := map[string]bool{}
+	dotImported := false
+	for _, imp := range file.Imports {
+		pkgPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || pkgPath != "net/http" {
+			continue
+		}
+		if imp.Name == nil {
+			importNames["http"] = true
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+			continue
+		case ".":
+			dotImported = true
+		default:
+			importNames[imp.Name.Name] = true
+		}
+	}
+	if len(importNames) == 0 && !dotImported {
+		return nil, nil
+	}
+
+	var isHTTPClientValueType func(ast.Expr) bool
+	isHTTPClientValueType = func(expr ast.Expr) bool {
+		expr = unwrapHTTPClientParens(expr)
+		switch typed := expr.(type) {
+		case *ast.SelectorExpr:
+			if typed.Sel.Name != "Client" {
+				return false
+			}
+			pkg, ok := unwrapHTTPClientParens(typed.X).(*ast.Ident)
+			return ok && importNames[pkg.Name]
+		case *ast.Ident:
+			return dotImported && typed.Name == "Client"
+		case *ast.ArrayType:
+			return isHTTPClientValueType(typed.Elt)
+		case *ast.MapType:
+			return isHTTPClientValueType(typed.Value)
+		case *ast.StructType:
+			if typed.Fields == nil {
+				return false
+			}
+			for _, field := range typed.Fields.List {
+				if isHTTPClientValueType(field.Type) {
+					return true
+				}
+			}
+			return false
+		default:
+			return false
+		}
+	}
+
+	var lines []int
+	record := func(pos token.Pos) {
+		line := fset.Position(pos).Line
+		if !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+
+	ast.Inspect(file, func(node ast.Node) bool {
+		if node == nil {
+			return true
+		}
+		switch typed := node.(type) {
+		case *ast.CompositeLit:
+			if isHTTPClientValueType(typed.Type) {
+				record(typed.Pos())
+			}
+		case *ast.CallExpr:
+			if ident, ok := unwrapHTTPClientParens(typed.Fun).(*ast.Ident); ok {
+				if ident.Name == "new" && len(typed.Args) == 1 && isHTTPClientValueType(typed.Args[0]) {
+					record(typed.Pos())
+				}
+				if ident.Name == "make" && len(typed.Args) >= 1 && isHTTPClientValueType(typed.Args[0]) {
+					record(typed.Pos())
+				}
+			}
+		case *ast.ValueSpec:
+			if isHTTPClientValueType(typed.Type) {
+				record(typed.Pos())
+			}
+		case *ast.StructType:
+			if isHTTPClientValueType(typed) {
+				record(typed.Pos())
+			}
+		case *ast.SelectorExpr:
+			if isForbiddenHTTPGlobal(typed.Sel.Name) {
+				if pkg, ok := unwrapHTTPClientParens(typed.X).(*ast.Ident); ok && importNames[pkg.Name] {
+					record(typed.Pos())
+				}
+			}
+		case *ast.Ident:
+			if dotImported && isForbiddenHTTPGlobal(typed.Name) {
+				record(typed.Pos())
+			}
+		}
+		return true
+	})
+	slices.Sort(lines)
+	return lines, nil
+}
+
+func isForbiddenHTTPGlobal(name string) bool {
+	switch name {
+	case "DefaultClient", "Get", "Post", "PostForm", "Head":
+		return true
+	default:
+		return false
+	}
+}
+
+func unwrapHTTPClientParens(expr ast.Expr) ast.Expr {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = paren.X
+	}
+}
+
+func compareHTTPClientBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d direct http.Client constructions (allowed %d, lines=%v)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale http.Client baseline for %s: reduced from %d to %d (shrink baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}

@@ -1,0 +1,140 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D1-DATA Single-Owner SQL Table Boundary Guard (stdlib only).
+// Copy into internal/archtest/table_ownership_test.go and populate tableOwners (or load from migrations).
+
+// TODO: map each business table to its single owning internal/<module> name.
+var tableOwners = map[string]string{
+	// "orders":   "order",
+	// "invoices": "billing",
+}
+
+var sqlSkippedTopDirs = []string{"archtest", "platform", "db"}
+var legacyTableAccessAllowlist = map[string]bool{}
+
+var sqlTableRefPattern = regexp.MustCompile(`(?i)\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+"?([a-zA-Z_][a-zA-Z0-9_]*)"?`)
+
+func TestSingleOwnerTableBoundaries(t *testing.T) {
+	if len(tableOwners) == 0 {
+		t.Skip("populate tableOwners in table_ownership_test.go to activate D1-DATA check")
+	}
+	root := filepath.Clean(moduleRootRel)
+	problems, err := scanTableOwnershipViolations(filepath.Join(root, "internal"), tableOwners, legacyTableAccessAllowlist)
+	if err != nil {
+		t.Fatalf("scan SQL table ownership: %v", err)
+	}
+	if len(problems) > 0 {
+		t.Fatalf("D1-DATA cross-module table access violations (route via owner read port or published view):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestSingleOwnerTableBoundariesDetectsPlantedViolation(t *testing.T) {
+	tmp := t.TempDir()
+	billingDir := filepath.Join(tmp, "billing")
+	if err := os.MkdirAll(billingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	badSrc := `package billing
+const q = "SELECT id, status FROM orders WHERE id = $1"
+`
+	if err := os.WriteFile(filepath.Join(billingDir, "repo.go"), []byte(badSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owners := map[string]string{"orders": "order", "invoices": "billing"}
+	problems, err := scanTableOwnershipViolations(tmp, owners, map[string]bool{"gone/file.go -> orders": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(problems, "\n")
+	if !strings.Contains(joined, "orders") || !strings.Contains(joined, "stale") {
+		t.Fatalf("expected planted cross-module SQL and stale allowlist detection, got:\n%s", joined)
+	}
+}
+
+func scanTableOwnershipViolations(internalDir string, owners map[string]string, allow map[string]bool) ([]string, error) {
+	fset := token.NewFileSet()
+	seen := map[string]bool{}
+	var problems []string
+
+	checkSQLText := func(relFile, mod, text string) {
+		for _, m := range sqlTableRefPattern.FindAllStringSubmatch(text, -1) {
+			tbl := strings.ToLower(m[1])
+			owner, tracked := owners[tbl]
+			if !tracked || owner == mod {
+				continue
+			}
+			key := fmt.Sprintf("%s -> %s (owner: %s)", relFile, tbl, owner)
+			seen[key] = true
+			if !allow[key] {
+				problems = append(problems, key)
+			}
+		}
+	}
+
+	err := filepath.WalkDir(internalDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" || d.Name() == "generated" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(internalDir, path)
+		rel = filepath.ToSlash(rel)
+		mod, _, _ := strings.Cut(rel, "/")
+		if slices.Contains(sqlSkippedTopDirs, mod) {
+			return nil
+		}
+		switch {
+		case strings.HasSuffix(rel, ".sql"):
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			checkSQLText("internal/"+rel, mod, string(raw))
+		case strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go"):
+			f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if ok && lit.Kind == token.STRING {
+					if s, err := strconv.Unquote(lit.Value); err == nil {
+						checkSQLText("internal/"+rel, mod, s)
+					}
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for k := range allow {
+		if !seen[k] {
+			problems = append(problems, fmt.Sprintf("stale table ownership allowlist entry: %s", k))
+		}
+	}
+	sort.Strings(problems)
+	return problems, nil
+}

@@ -1,0 +1,186 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D1-DATA / D2-TX Exported Transaction & DB-Handle Leak Guard (stdlib only).
+// Bans domain modules (internal/<domain>) from exporting functions, methods, or callback types
+// that accept or return raw DB/Tx handles (e.g. pgx.Tx, *sql.Tx, *gorm.DB, sqlc DBTX).
+
+var forbiddenDBImportTypes = map[string][]string{
+	"database/sql":               {"DB", "Tx", "Conn"},
+	"github.com/jackc/pgx/v5":    {"Tx", "Conn"},
+	"gorm.io/gorm":               {"DB"},
+	// TODO: add `<module>/internal/db/generated`: {"DBTX", "Queries"} if using sqlc
+}
+
+var txGuardSkippedTopDirs = []string{"archtest", "platform", "db"}
+var legacyTxSignatureAllowlist = map[string]bool{}
+
+func TestDomainExportsDoNotLeakTxHandles(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	found, err := scanExportedTxLeaksInDir(filepath.Join(root, "internal"))
+	if err != nil {
+		t.Fatalf("scan exported tx leaks: %v", err)
+	}
+	problems := diffAllowlist(found, legacyTxSignatureAllowlist)
+	if len(problems) > 0 {
+		t.Fatalf("D2-TX exported transaction/DB-handle boundary violations:\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestDomainExportsDetectsPlantedTxLeaks(t *testing.T) {
+	const src = `package orders
+
+import (
+	"context"
+	"database/sql"
+	pgx "github.com/jackc/pgx/v5"
+)
+
+type Service struct{}
+
+func (s *Service) LeakDirectTx(ctx context.Context, tx pgx.Tx) error { return nil }
+func (s *Service) LeakCallback(cb func(*sql.Tx) error) error { return nil }
+func (s *Service) internalHelper(tx pgx.Tx) {}
+`
+	leaks, err := scanExportedTxLeaksInSource("internal/orders/service.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leaks) != 2 {
+		t.Fatalf("expected 2 exported leaks (direct + callback), got %v", leaks)
+	}
+}
+
+func scanExportedTxLeaksInDir(internalDir string) (map[string]bool, error) {
+	found := map[string]bool{}
+	err := filepath.WalkDir(internalDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" || d.Name() == "generated" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(internalDir, path)
+		rel = filepath.ToSlash(rel)
+		top, _, _ := strings.Cut(rel, "/")
+		if slices.Contains(txGuardSkippedTopDirs, top) || strings.Contains(rel, "/") && strings.Count(rel, "/") > 1 {
+			// Check domain root packages (internal/<domain>/*.go), which form cross-module public seams.
+			if strings.Count(rel, "/") > 1 {
+				return nil
+			}
+		}
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		hits, err := scanExportedTxLeaksInSource("internal/"+rel, nil, path)
+		if err != nil {
+			return err
+		}
+		for _, h := range hits {
+			found[h] = true
+		}
+		return nil
+	})
+	return found, err
+}
+
+func scanExportedTxLeaksInSource(relLabel string, inlineSrc any, diskPath ...string) ([]string, error) {
+	fset := token.NewFileSet()
+	filename := relLabel
+	if len(diskPath) > 0 {
+		filename = diskPath[0]
+	}
+	f, err := parser.ParseFile(fset, filename, inlineSrc, 0)
+	if err != nil {
+		return nil, err
+	}
+	blockedTypesByAlias := map[string]map[string]bool{}
+	for _, imp := range f.Imports {
+		impPath, _ := strconv.Unquote(imp.Path.Value)
+		names, ok := forbiddenDBImportTypes[impPath]
+		if !ok {
+			continue
+		}
+		alias := filepath.Base(impPath)
+		if imp.Name != nil {
+			alias = imp.Name.Name
+		} else if idx := strings.LastIndex(alias, "/"); idx >= 0 {
+			alias = alias[idx+1:]
+		}
+		if strings.HasPrefix(alias, "v") && len(alias) > 1 && alias[1] >= '0' && alias[1] <= '9' {
+			parts := strings.Split(impPath, "/")
+			if len(parts) >= 2 {
+				alias = parts[len(parts)-2]
+			}
+		}
+		set := map[string]bool{}
+		for _, n := range names {
+			set[n] = true
+		}
+		blockedTypesByAlias[alias] = set
+	}
+	if len(blockedTypesByAlias) == 0 {
+		return nil, nil
+	}
+
+	containsForbiddenType := func(expr ast.Expr) bool {
+		hit := false
+		ast.Inspect(expr, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			pkgIdent, ok := sel.X.(*ast.Ident)
+			if ok && blockedTypesByAlias[pkgIdent.Name][sel.Sel.Name] {
+				hit = true
+				return false
+			}
+			return true
+		})
+		return hit
+	}
+
+	var out []string
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name == nil || !fn.Name.IsExported() {
+			continue
+		}
+		if containsForbiddenType(fn.Type) {
+			out = append(out, fmt.Sprintf("%s:%s", relLabel, fn.Name.Name))
+		}
+	}
+	return out, nil
+}
+
+func diffAllowlist(found, allow map[string]bool) []string {
+	var problems []string
+	for k := range found {
+		if !allow[k] {
+			problems = append(problems, "new leak: "+k)
+		}
+	}
+	for k := range allow {
+		if !found[k] {
+			problems = append(problems, "stale allowlist entry (remove to tighten ratchet): "+k)
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}

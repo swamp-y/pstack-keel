@@ -1,0 +1,200 @@
+package archtest
+
+import (
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D1-BOUND Module Boundary, Top-Level Directory Registry & Cycle Guard (stdlib only).
+// Copy into internal/archtest/module_boundary_test.go and set moduleImportPrefix + registeredNonDomainDirs.
+
+const (
+	// TODO: replace with `<go-module-path>/internal/`
+	moduleImportPrefix = "example.com/project/internal/"
+	// Relative path from this test package directory to the Go module root.
+	moduleRootRel = "../.."
+)
+
+// Every non-domain technical directory under internal/ must be explicitly registered here.
+// Any other internal/<dir> is treated as a domain module (preventing unmonitored glue blind spots).
+var registeredNonDomainDirs = []string{"archtest", "platform"}
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, freeze historical debt here (shrink-only).
+var legacyAllowedSubpkgCrossings = map[string]bool{}
+var legacyAllowedCycleEdges = map[string]bool{}
+
+type moduleImportEdge struct {
+	File     string // e.g. "internal/orders/service.go"
+	FromMod  string // e.g. "orders"
+	Imported string // path after internal/, e.g. "billing" or "billing/store"
+}
+
+func (e moduleImportEdge) toMod() string {
+	mod, _, _ := strings.Cut(e.Imported, "/")
+	return mod
+}
+
+func (e moduleImportEdge) isSubpackage() bool {
+	return strings.Contains(e.Imported, "/")
+}
+
+func TestModuleBoundariesAndCycles(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	edges, techReverseViolations, err := collectInternalImports(root)
+	if err != nil {
+		t.Fatalf("scan internal imports: %v", err)
+	}
+	problems := append(techReverseViolations, evaluateModuleBoundaries(edges, legacyAllowedSubpkgCrossings, legacyAllowedCycleEdges)...)
+	if len(problems) > 0 {
+		t.Fatalf("D1-BOUND module boundary violations:\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+// Planted-violation fixture proving D1-BOUND catches private subpackage imports, dependency cycles, and stale allowlist entries.
+func TestModuleBoundariesDetectsPlantedViolations(t *testing.T) {
+	edges := []moduleImportEdge{
+		{File: "internal/orders/a.go", FromMod: "orders", Imported: "billing/store"},
+		{File: "internal/orders/b.go", FromMod: "orders", Imported: "users"},
+		{File: "internal/users/c.go", FromMod: "users", Imported: "orders"},
+	}
+	staleAllow := map[string]bool{"internal/gone/x.go -> internal/other/sub": true}
+	problems := evaluateModuleBoundaries(edges, staleAllow, nil)
+	joined := strings.Join(problems, "\n")
+	for _, want := range []string{"billing/store", "cycle", "stale"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected planted violation matching %q, got:\n%s", want, joined)
+		}
+	}
+}
+
+func evaluateModuleBoundaries(edges []moduleImportEdge, allowCrossings, allowCycles map[string]bool) []string {
+	var problems []string
+	seenCrossings := map[string]bool{}
+	adj := map[string]map[string]bool{}
+
+	for _, e := range edges {
+		to := e.toMod()
+		if to == e.FromMod || slices.Contains(registeredNonDomainDirs, to) {
+			continue
+		}
+		if e.isSubpackage() {
+			key := e.File + " -> internal/" + e.Imported
+			seenCrossings[key] = true
+			if !allowCrossings[key] {
+				problems = append(problems, fmt.Sprintf("cross-module private subpackage import: %s (import only internal/%s root package)", key, to))
+			}
+		}
+		if adj[e.FromMod] == nil {
+			adj[e.FromMod] = map[string]bool{}
+		}
+		adj[e.FromMod][to] = true
+	}
+
+	for k := range allowCrossings {
+		if !seenCrossings[k] {
+			problems = append(problems, fmt.Sprintf("stale crossings allowlist entry (remove to tighten ratchet): %s", k))
+		}
+	}
+
+	seenCycles := map[string]bool{}
+	for from, targets := range adj {
+		for to := range targets {
+			if canReachModule(adj, to, from, map[string]bool{}) {
+				edgeKey := from + " -> " + to
+				seenCycles[edgeKey] = true
+				if !allowCycles[edgeKey] {
+					problems = append(problems, fmt.Sprintf("module dependency cycle edge: %s", edgeKey))
+				}
+			}
+		}
+	}
+	for k := range allowCycles {
+		if !seenCycles[k] {
+			problems = append(problems, fmt.Sprintf("stale cycle allowlist entry (remove to tighten ratchet): %s", k))
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+func canReachModule(adj map[string]map[string]bool, cur, target string, visited map[string]bool) bool {
+	if cur == target {
+		return true
+	}
+	if visited[cur] {
+		return false
+	}
+	visited[cur] = true
+	for next := range adj[cur] {
+		if canReachModule(adj, next, target, visited) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectInternalImports(moduleRoot string) ([]moduleImportEdge, []string, error) {
+	internalDir := filepath.Join(moduleRoot, "internal")
+	entries, err := os.ReadDir(internalDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	fset := token.NewFileSet()
+	var edges []moduleImportEdge
+	var techReverse []string
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		top := entry.Name()
+		isTech := slices.Contains(registeredNonDomainDirs, top)
+		err := filepath.WalkDir(filepath.Join(internalDir, top), func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() && (d.Name() == "testdata" || d.Name() == "vendor") {
+				return filepath.SkipDir
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			f, parseErr := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+			if parseErr != nil {
+				return parseErr
+			}
+			rel, _ := filepath.Rel(moduleRoot, path)
+			rel = filepath.ToSlash(rel)
+			for _, imp := range f.Imports {
+				impPath, _ := strconv.Unquote(imp.Path.Value)
+				after, ok := strings.CutPrefix(impPath, moduleImportPrefix)
+				if !ok {
+					continue
+				}
+				targetTop, _, _ := strings.Cut(after, "/")
+				if isTech && !slices.Contains(registeredNonDomainDirs, targetTop) {
+					techReverse = append(techReverse, fmt.Sprintf("technical package imports domain module: %s -> internal/%s", rel, after))
+					continue
+				}
+				if !isTech {
+					edges = append(edges, moduleImportEdge{File: rel, FromMod: top, Imported: after})
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	sort.Strings(techReverse)
+	return edges, techReverse, nil
+}

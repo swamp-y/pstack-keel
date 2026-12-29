@@ -1,0 +1,297 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+// Template: D3-CONTRACT Wire DTO Unexported Embedded Struct Ban (stdlib only).
+// Reflection-based OpenAPI / JSON schema generators (such as Huma, kin-openapi, and swag)
+// silently skip or mis-reflect anonymous embedded structs whose Go type identifier is
+// unexported (`type OuterDTO struct { innerDTO }`), causing backend responses and generated
+// OpenAPI / TypeScript schemas to drift without a compile error.
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyUnexportedDTOEmbedBaseline = map[string]int{}
+
+var wireStructTagKeys = []string{"json", "query", "path", "header", "form", "doc"}
+
+func TestWireDTOsDoNotEmbedUnexportedStructs(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanUnexportedWireDTOEmbeds(root)
+	if err != nil {
+		t.Fatalf("scan wire DTO embedded structs: %v", err)
+	}
+	problems := compareUnexportedDTOEmbedBaseline(actual, legacyUnexportedDTOEmbedBaseline)
+	if len(problems) > 0 {
+		t.Fatalf("D3-CONTRACT unexported embedded structs in wire DTOs (export the embedded struct type or declare an explicit named field so OpenAPI/JSON reflection never drops fields):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestWireDTOsDoNotEmbedUnexportedStructsDetectsPlantedViolation(t *testing.T) {
+	const src = `package sample
+
+type innerSummary struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+
+type ExportedSummary struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+
+type BadDetailDTO struct {
+	innerSummary
+	Extra string ` + "`json:\"extra\"`" + `
+}
+
+type BadPointerEmbedDTO struct {
+	*innerSummary
+}
+
+type GoodExportedEmbedDTO struct {
+	ExportedSummary
+	Extra string ` + "`json:\"extra\"`" + `
+}
+
+type GoodNamedFieldDTO struct {
+	Summary innerSummary ` + "`json:\"summary\"`" + `
+}
+
+type internalState struct {
+	count int
+}
+
+type nonWireWorker struct {
+	internalState
+	ready bool
+}
+`
+	lines, err := parseUnexportedWireDTOEmbedLines(map[string]string{"sample.go": src})["sample.go"], error(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lines, []int{12, 17}) {
+		t.Fatalf("expected unexported wire DTO embeds on lines [12 17], got %v", lines)
+	}
+	problems := compareUnexportedDTOEmbedBaseline(map[string][]int{"internal/http/dto.go": {12}}, map[string]int{"internal/http/stale.go": 1})
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func scanUnexportedWireDTOEmbeds(moduleRoot string) (map[string][]int, error) {
+	pkgFiles := map[string][]string{}
+	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" || name == "node_modules" || name == "testdata" || name == "generated" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		pkgFiles[dir] = append(pkgFiles[dir], path)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	hits := map[string][]int{}
+	for _, files := range pkgFiles {
+		slices.Sort(files)
+		parsed, err := parsePackageUnexportedWireDTOEmbeds(moduleRoot, files, nil)
+		if err != nil {
+			return nil, err
+		}
+		for rel, lines := range parsed {
+			if len(lines) > 0 {
+				hits[rel] = lines
+			}
+		}
+	}
+	return hits, nil
+}
+
+func parseUnexportedWireDTOEmbedLines(memFiles map[string]string) map[string][]int {
+	names := make([]string, 0, len(memFiles))
+	for k := range memFiles {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	res, err := parsePackageUnexportedWireDTOEmbeds(".", names, memFiles)
+	if err != nil {
+		panic(err)
+	}
+	return res
+}
+
+func parsePackageUnexportedWireDTOEmbeds(moduleRoot string, files []string, memSources map[string]string) (map[string][]int, error) {
+	fset := token.NewFileSet()
+	type parsedStruct struct {
+		rel      string
+		st       *ast.StructType
+		wireTags bool
+	}
+	astFiles := make([]*ast.File, 0, len(files))
+	rels := make([]string, 0, len(files))
+	structsByName := map[string]parsedStruct{}
+
+	for _, path := range files {
+		var src any
+		if memSources != nil {
+			src = memSources[path]
+		}
+		f, err := parser.ParseFile(fset, path, src, 0)
+		if err != nil {
+			return nil, err
+		}
+		rel := path
+		if memSources == nil {
+			if r, err := filepath.Rel(moduleRoot, path); err == nil {
+				rel = filepath.ToSlash(r)
+			}
+		}
+		astFiles = append(astFiles, f)
+		rels = append(rels, rel)
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				ts, ok := spec.(*ast.TypeSpec)
+				if !ok {
+					continue
+				}
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok {
+					continue
+				}
+				structsByName[ts.Name.Name] = parsedStruct{
+					rel:      rel,
+					st:       st,
+					wireTags: structHasWireTags(st),
+				}
+			}
+		}
+	}
+
+	var hasTransitiveWireTags func(name string, visited map[string]bool) bool
+	hasTransitiveWireTags = func(name string, visited map[string]bool) bool {
+		ps, ok := structsByName[name]
+		if !ok || visited[name] {
+			return false
+		}
+		if ps.wireTags {
+			return true
+		}
+		visited[name] = true
+		for _, field := range ps.st.Fields.List {
+			if len(field.Names) == 0 {
+				if embName := embeddedIdentName(field.Type); embName != "" && hasTransitiveWireTags(embName, visited) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	hits := map[string][]int{}
+	for i, f := range astFiles {
+		rel := rels[i]
+		ast.Inspect(f, func(n ast.Node) bool {
+			st, ok := n.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				return true
+			}
+			outerWire := structHasWireTags(st)
+			for _, field := range st.Fields.List {
+				if len(field.Names) > 0 {
+					continue
+				}
+				embName := embeddedIdentName(field.Type)
+				if embName == "" || !startsWithLower(embName) {
+					continue
+				}
+				if outerWire || hasTransitiveWireTags(embName, map[string]bool{}) {
+					hits[rel] = append(hits[rel], fset.Position(field.Pos()).Line)
+				}
+			}
+			return true
+		})
+	}
+	return hits, nil
+}
+
+func structHasWireTags(st *ast.StructType) bool {
+	if st == nil || st.Fields == nil {
+		return false
+	}
+	for _, field := range st.Fields.List {
+		if field.Tag == nil {
+			continue
+		}
+		raw, err := strconv.Unquote(field.Tag.Value)
+		if err != nil {
+			continue
+		}
+		tag := reflect.StructTag(raw)
+		for _, key := range wireStructTagKeys {
+			if _, ok := tag.Lookup(key); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func embeddedIdentName(expr ast.Expr) string {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	if ident, ok := expr.(*ast.Ident); ok {
+		return ident.Name
+	}
+	return ""
+}
+
+func startsWithLower(s string) bool {
+	for _, r := range s {
+		return unicode.IsLower(r)
+	}
+	return false
+}
+
+func compareUnexportedDTOEmbedBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d unexported embedded structs in wire DTOs (allowed %d, lines=%v)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale unexported-dto-embed baseline for %s: reduced from %d to %d (update baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}

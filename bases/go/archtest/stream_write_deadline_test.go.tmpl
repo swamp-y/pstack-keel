@@ -1,0 +1,1136 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D4-GUARD HTTP/2 Stream Write-Deadline Reset Guard (stdlib only).
+//
+// Copy into internal/archtest/stream_write_deadline_test.go. This file shares
+// `moduleRootRel` from module_boundary_test.go.tmpl; if copied standalone without
+// module_boundary_test.go, declare `const moduleRootRel = "../.."` here.
+//
+// In Go's net/http HTTP/2 server, ResponseController.SetWriteDeadline starts a per-stream timer
+// that continues ticking after Flush() returns. Leaving a non-zero write deadline armed across
+// idle SSE or streaming intervals causes spurious RST_STREAM / stream reset failures.
+//
+// Every HTTP streaming function that arms a non-zero SetWriteDeadline(...) and calls Flush() must
+// unconditionally reset SetWriteDeadline(time.Time{}) on every non-error continuation path before:
+//   - returning or branching away (except strict Flush error-abort guards like
+//     `if err := rc.Flush(); err != nil { return err }`),
+//   - entering a blocking `for`, `range`, or `select` statement, or
+//   - ending a loop iteration (`for` / `range` body end, `continue`, or loop `break`).
+//
+// Function-level `defer rc.SetWriteDeadline(time.Time{})` and `errcheck`-compliant
+// `defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()` excuse flushes executed outside loops
+// (`loopDepth == 0`) on function return/exit, because `defer` runs only when the enclosing function
+// returns — never between iterations of a streaming `for` / `range` loop.
+//
+// Single-file heuristic trade-off: this guard scans only non-test `.go` files that import
+// `"net/http"` (non-blank), avoiding false positives on raw `net.Conn` / `bufio.Writer` code while
+// remaining stdlib-only and type-checker-free. Keep each HTTP streaming helper's SetWriteDeadline
+// and Flush calls in a file that imports `"net/http"` and in the same function scope.
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyStreamWriteDeadlineBaseline = map[string]int{}
+
+func TestStreamWriteDeadlineResetAfterFlush(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanUnresetStreamWriteDeadlines(root)
+	if err != nil {
+		t.Fatalf("scan stream write deadlines: %v", err)
+	}
+	problems := compareStreamWriteDeadlineBaseline(actual, legacyStreamWriteDeadlineBaseline)
+	if len(problems) > 0 {
+		t.Fatalf(
+			"D4-GUARD unreset HTTP stream write deadline (call controller.SetWriteDeadline(time.Time{}) immediately after Flush() so Go's HTTP/2 per-stream write timer does not fire RST_STREAM during idle intervals):\n- %s",
+			strings.Join(problems, "\n- "),
+		)
+	}
+}
+
+func TestStreamWriteDeadlineDetectsPlantedViolation(t *testing.T) {
+	const plantedHTTP = `package sample
+
+import (
+	stdhttp "net/http"
+	stdtime "time"
+)
+
+func badUnreset(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func badResetBeforeFlush(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func goodResetAfterFlush(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+}
+
+func goodDeferReset(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	defer rc.SetWriteDeadline(stdtime.Time{})
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func goodDeferIIFE(w stdhttp.ResponseWriter, d stdtime.Duration) error {
+	rc := stdhttp.NewResponseController(w)
+	defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	return rc.Flush()
+}
+
+func goodErrorAbortInline(w stdhttp.ResponseWriter, d stdtime.Duration) error {
+	rc := stdhttp.NewResponseController(w)
+	if err := rc.SetWriteDeadline(stdtime.Now().Add(d)); err != nil {
+		return err
+	}
+	if err := rc.Flush(); err != nil {
+		return err
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return nil
+}
+
+func goodErrorAbortSeparate(w stdhttp.ResponseWriter, d stdtime.Duration) error {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	err := rc.Flush()
+	if err != nil {
+		return err
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return nil
+}
+
+func badNonErrorEarlyReturn(w stdhttp.ResponseWriter, d stdtime.Duration, stopNow bool) error {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	if stopNow {
+		return nil
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return nil
+}
+
+func badSuccessCheckEarlyReturn(w stdhttp.ResponseWriter, d stdtime.Duration, stopNow bool) error {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	err := rc.Flush()
+	if err == nil && stopNow {
+		return nil
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return err
+}
+
+func badMultiPhaseHandshakeBeforeLoop(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	for msg := range ch {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_, _ = w.Write([]byte(msg))
+		_ = rc.Flush()
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+}
+
+func badConditionalReset(w stdhttp.ResponseWriter, d stdtime.Duration, flag bool) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	if flag {
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+}
+
+func goodExhaustiveConditionalReset(w stdhttp.ResponseWriter, d stdtime.Duration, flag bool) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	if flag {
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	} else {
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+}
+
+func badRearmAfterReset(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func badLoopDeferWithoutPerIterReset(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) {
+	rc := stdhttp.NewResponseController(w)
+	defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
+	for msg := range ch {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_, _ = w.Write([]byte(msg))
+		_ = rc.Flush()
+	}
+}
+
+func goodLoopPerIterReset(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) error {
+	rc := stdhttp.NewResponseController(w)
+	for msg := range ch {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_, _ = w.Write([]byte(msg))
+		if err := rc.Flush(); err != nil {
+			return err
+		}
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+	return nil
+}
+
+func closureIsolation(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	// Outer sets deadline, inner only flushes -> neither scope calls both.
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	innerOnlyFlush := func() {
+		_ = rc.Flush()
+	}
+	innerOnlyFlush()
+
+	// Inner reset does not excuse outer flush.
+	outerWithInnerReset := func() {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_ = rc.Flush()
+		resetOnly := func() {
+			_ = rc.SetWriteDeadline(stdtime.Time{})
+		}
+		resetOnly()
+	}
+	outerWithInnerReset()
+
+	// Outer defer does not excuse inner closure.
+	outerDeferWithBadInner := func() {
+		defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
+		badInner := func() {
+			_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+			_ = rc.Flush()
+		}
+		badInner()
+	}
+	outerDeferWithBadInner()
+}
+`
+	lines, err := parseUnresetStreamWriteDeadlineLines("planted_http.go", plantedHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Expected violations:
+	// - line 11: badUnreset Flush()
+	// - line 18: badResetBeforeFlush Flush()
+	// - line 68: badNonErrorEarlyReturn Flush()
+	// - line 79: badSuccessCheckEarlyReturn Flush()
+	// - line 90: badMultiPhaseHandshakeBeforeLoop handshake Flush() before for loop
+	// - line 102: badConditionalReset Flush()
+	// - line 125: badRearmAfterReset second Flush()
+	// - line 134: badLoopDeferWithoutPerIterReset Flush() inside loop
+	// - line 163: outerWithInnerReset Flush()
+	// - line 176: badInner Flush()
+	want := []int{11, 18, 68, 79, 90, 102, 125, 134, 163, 176}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("expected planted stream write-deadline violations on lines %v, got %v", want, lines)
+	}
+
+	const plantedDotTime = `package sample
+
+import (
+	"net/http"
+	. "time"
+)
+
+func goodDotTimeReset(w http.ResponseWriter, d Duration) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(Now().Add(d))
+	_ = rc.Flush()
+	_ = rc.SetWriteDeadline(Time{})
+}
+
+func goodDotTimeDeferIIFE(w http.ResponseWriter, d Duration) {
+	rc := http.NewResponseController(w)
+	defer func() { _ = rc.SetWriteDeadline(Time{}) }()
+	_ = rc.SetWriteDeadline(Now().Add(d))
+	_ = rc.Flush()
+}
+
+func badDotTimeUnreset(w http.ResponseWriter, d Duration) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(Now().Add(d))
+	_ = rc.Flush()
+}
+`
+	dotLines, err := parseUnresetStreamWriteDeadlineLines("planted_dot_time.go", plantedDotTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDot := []int{25}
+	if !slices.Equal(dotLines, wantDot) {
+		t.Fatalf("expected dot-import time violations on lines %v, got %v", wantDot, dotLines)
+	}
+
+	const plantedNonHTTP = `package sample
+
+import (
+	"bufio"
+	"net"
+	"time"
+)
+
+func nonHTTPConn(conn net.Conn, bw *bufio.Writer, d time.Duration) {
+	_ = conn.SetWriteDeadline(time.Now().Add(d))
+	_ = bw.Flush()
+}
+`
+	nonHTTPLines, err := parseUnresetStreamWriteDeadlineLines("planted_non_http.go", plantedNonHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nonHTTPLines) != 0 {
+		t.Fatalf("expected non-HTTP file to have 0 violations, got %v", nonHTTPLines)
+	}
+
+	problems := compareStreamWriteDeadlineBaseline(
+		map[string][]int{"internal/stream/http.go": {42}},
+		map[string]int{"internal/legacy/old.go": 1},
+	)
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func scanUnresetStreamWriteDeadlines(moduleRoot string) (map[string][]int, error) {
+	hits := map[string][]int{}
+	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" || name == "node_modules" || name == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		lines, err := parseUnresetStreamWriteDeadlineLines(path, nil)
+		if err != nil {
+			return err
+		}
+		if len(lines) > 0 {
+			rel, _ := filepath.Rel(moduleRoot, path)
+			hits[filepath.ToSlash(rel)] = lines
+		}
+		return nil
+	})
+	return hits, err
+}
+
+func parseUnresetStreamWriteDeadlineLines(filename string, src any) ([]int, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	importsNetHTTP := false
+	timeImportNames := map[string]bool{}
+	timeDotImported := false
+
+	for _, imp := range file.Imports {
+		pkgPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		switch pkgPath {
+		case "net/http":
+			if imp.Name == nil || imp.Name.Name != "_" {
+				importsNetHTTP = true
+			}
+		case "time":
+			if imp.Name == nil {
+				timeImportNames["time"] = true
+				continue
+			}
+			switch imp.Name.Name {
+			case "_":
+				continue
+			case ".":
+				timeDotImported = true
+			default:
+				timeImportNames[imp.Name.Name] = true
+			}
+		}
+	}
+	if !importsNetHTTP {
+		return nil, nil
+	}
+
+	skippedDeferLits := map[*ast.FuncLit]bool{}
+	var bodies []*ast.BlockStmt
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch typed := node.(type) {
+		case *ast.DeferStmt:
+			if fnLit := deferredResetIIFE(typed, timeImportNames, timeDotImported); fnLit != nil {
+				skippedDeferLits[fnLit] = true
+			}
+		case *ast.FuncDecl:
+			if typed.Body != nil {
+				bodies = append(bodies, typed.Body)
+			}
+		case *ast.FuncLit:
+			if typed.Body != nil && !skippedDeferLits[typed] {
+				bodies = append(bodies, typed.Body)
+			}
+		}
+		return true
+	})
+
+	var lines []int
+	for _, body := range bodies {
+		positions := inspectStreamWriteDeadlineScope(body, timeImportNames, timeDotImported)
+		for _, pos := range positions {
+			line := fset.Position(pos).Line
+			if !slices.Contains(lines, line) {
+				lines = append(lines, line)
+			}
+		}
+	}
+	slices.Sort(lines)
+	return lines, nil
+}
+
+type streamDeadlineState struct {
+	nonZeroArmed     bool
+	unresetFlushPos  token.Pos
+	unresetFlushLoop bool
+	hasDeferredReset bool
+	lastFlushErrVar  string
+}
+
+type breakableKind int
+
+const (
+	breakableNone breakableKind = iota
+	breakableLoop
+	breakableSwitchOrSelect
+)
+
+type streamDeadlineWalker struct {
+	timeImportNames map[string]bool
+	timeDotImported bool
+	violations      []token.Pos
+}
+
+func inspectStreamWriteDeadlineScope(body *ast.BlockStmt, timeImportNames map[string]bool, timeDotImported bool) []token.Pos {
+	w := &streamDeadlineWalker{
+		timeImportNames: timeImportNames,
+		timeDotImported: timeDotImported,
+	}
+	out, terminated := w.walkStmts(body.List, streamDeadlineState{}, 0, breakableNone, nil)
+	if !terminated && out.unresetFlushPos != token.NoPos {
+		if !(out.hasDeferredReset && !out.unresetFlushLoop) {
+			w.recordViolation(out.unresetFlushPos)
+		}
+	}
+	return w.violations
+}
+
+func (w *streamDeadlineWalker) recordViolation(pos token.Pos) {
+	if pos == token.NoPos || slices.Contains(w.violations, pos) {
+		return
+	}
+	w.violations = append(w.violations, pos)
+}
+
+func mergeStreamDeadlineStates(a, b streamDeadlineState) streamDeadlineState {
+	merged := streamDeadlineState{
+		nonZeroArmed:     a.nonZeroArmed || b.nonZeroArmed,
+		hasDeferredReset: a.hasDeferredReset && b.hasDeferredReset,
+	}
+	switch {
+	case a.unresetFlushPos != token.NoPos && b.unresetFlushPos != token.NoPos:
+		if a.unresetFlushPos <= b.unresetFlushPos {
+			merged.unresetFlushPos = a.unresetFlushPos
+		} else {
+			merged.unresetFlushPos = b.unresetFlushPos
+		}
+		merged.unresetFlushLoop = a.unresetFlushLoop || b.unresetFlushLoop
+	case a.unresetFlushPos != token.NoPos:
+		merged.unresetFlushPos = a.unresetFlushPos
+		merged.unresetFlushLoop = a.unresetFlushLoop
+	case b.unresetFlushPos != token.NoPos:
+		merged.unresetFlushPos = b.unresetFlushPos
+		merged.unresetFlushLoop = b.unresetFlushLoop
+	}
+	if a.lastFlushErrVar != "" && a.lastFlushErrVar == b.lastFlushErrVar {
+		merged.lastFlushErrVar = a.lastFlushErrVar
+	}
+	return merged
+}
+
+func (w *streamDeadlineWalker) walkStmts(stmts []ast.Stmt, st streamDeadlineState, loopDepth int, bkind breakableKind, breakStates *[]streamDeadlineState) (streamDeadlineState, bool) {
+	for _, stmt := range stmts {
+		var terminated bool
+		st, terminated = w.walkStmt(stmt, st, loopDepth, bkind, breakStates)
+		if terminated {
+			return st, true
+		}
+	}
+	return st, false
+}
+
+func (w *streamDeadlineWalker) walkStmt(stmt ast.Stmt, st streamDeadlineState, loopDepth int, bkind breakableKind, breakStates *[]streamDeadlineState) (streamDeadlineState, bool) {
+	if stmt == nil {
+		return st, false
+	}
+
+	switch typed := stmt.(type) {
+	case *ast.LabeledStmt:
+		return w.walkStmt(typed.Stmt, st, loopDepth, bkind, breakStates)
+
+	case *ast.BlockStmt:
+		return w.walkStmts(typed.List, st, loopDepth, bkind, breakStates)
+
+	case *ast.ExprStmt:
+		st.lastFlushErrVar = ""
+		w.walkExpr(typed.X, &st, loopDepth)
+		return st, false
+
+	case *ast.AssignStmt:
+		st.lastFlushErrVar = ""
+		for _, lhs := range typed.Lhs {
+			w.walkExpr(lhs, &st, loopDepth)
+		}
+		for _, rhs := range typed.Rhs {
+			w.walkExpr(rhs, &st, loopDepth)
+		}
+		if len(typed.Lhs) == 1 && len(typed.Rhs) == 1 && isFlushCallExpr(typed.Rhs[0]) {
+			if ident, ok := unwrapStreamDeadlineParens(typed.Lhs[0]).(*ast.Ident); ok && ident.Name != "_" {
+				st.lastFlushErrVar = ident.Name
+			}
+		}
+		return st, false
+
+	case *ast.DeclStmt:
+		st.lastFlushErrVar = ""
+		gen, ok := typed.Decl.(*ast.GenDecl)
+		if !ok {
+			return st, false
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, val := range vs.Values {
+				w.walkExpr(val, &st, loopDepth)
+			}
+			if len(vs.Names) == 1 && len(vs.Values) == 1 && isFlushCallExpr(vs.Values[0]) && vs.Names[0].Name != "_" {
+				st.lastFlushErrVar = vs.Names[0].Name
+			}
+		}
+		return st, false
+
+	case *ast.SendStmt:
+		st.lastFlushErrVar = ""
+		w.walkExpr(typed.Chan, &st, loopDepth)
+		w.walkExpr(typed.Value, &st, loopDepth)
+		return st, false
+
+	case *ast.IncDecStmt:
+		st.lastFlushErrVar = ""
+		w.walkExpr(typed.X, &st, loopDepth)
+		return st, false
+
+	case *ast.GoStmt:
+		// Asynchronous goroutine launch does not synchronously reset the current scope's write deadline.
+		st.lastFlushErrVar = ""
+		return st, false
+
+	case *ast.DeferStmt:
+		st.lastFlushErrVar = ""
+		if isDeferredZeroWriteDeadline(typed, w.timeImportNames, w.timeDotImported) {
+			st.hasDeferredReset = true
+			return st, false
+		}
+		if typed.Call != nil {
+			for _, arg := range typed.Call.Args {
+				w.walkExpr(arg, &st, loopDepth)
+			}
+		}
+		return st, false
+
+	case *ast.ReturnStmt:
+		st.lastFlushErrVar = ""
+		for _, res := range typed.Results {
+			w.walkExpr(res, &st, loopDepth)
+		}
+		if st.unresetFlushPos != token.NoPos {
+			if !(st.hasDeferredReset && loopDepth == 0 && !st.unresetFlushLoop) {
+				w.recordViolation(st.unresetFlushPos)
+			}
+		}
+		return st, true
+
+	case *ast.BranchStmt:
+		st.lastFlushErrVar = ""
+		switch typed.Tok {
+		case token.CONTINUE, token.GOTO:
+			if st.unresetFlushPos != token.NoPos {
+				w.recordViolation(st.unresetFlushPos)
+			}
+			return st, true
+		case token.BREAK:
+			if typed.Label == nil && bkind == breakableSwitchOrSelect && breakStates != nil {
+				*breakStates = append(*breakStates, st)
+				return st, true
+			}
+			if st.unresetFlushPos != token.NoPos {
+				w.recordViolation(st.unresetFlushPos)
+			}
+			return st, true
+		default:
+			return st, false
+		}
+
+	case *ast.IfStmt:
+		prevFlushErrVar := st.lastFlushErrVar
+		st.lastFlushErrVar = ""
+		flushErrVar := prevFlushErrVar
+		if typed.Init != nil {
+			var initTerm bool
+			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
+			if initTerm {
+				return st, true
+			}
+			flushErrVar = st.lastFlushErrVar
+		}
+		w.walkExpr(typed.Cond, &st, loopDepth)
+		st.lastFlushErrVar = ""
+
+		isErrAbort := condImpliesFlushError(typed.Cond, flushErrVar)
+		isStrictSuccess := condStrictlyFlushNil(typed.Cond, flushErrVar)
+
+		thenState := st
+		if isErrAbort {
+			// Strict Flush error-abort branch: the stream write already failed.
+			thenState.unresetFlushPos = token.NoPos
+			thenState.unresetFlushLoop = false
+			thenState.nonZeroArmed = false
+		}
+		thenOut, thenTerm := w.walkStmts(typed.Body.List, thenState, loopDepth, bkind, breakStates)
+
+		elseState := st
+		if isStrictSuccess && typed.Else != nil {
+			// Strict `err == nil` guard: inside `else`, Flush failed.
+			elseState.unresetFlushPos = token.NoPos
+			elseState.unresetFlushLoop = false
+			elseState.nonZeroArmed = false
+		}
+		elseOut, elseTerm := elseState, false
+		if typed.Else != nil {
+			elseOut, elseTerm = w.walkStmt(typed.Else, elseState, loopDepth, bkind, breakStates)
+		}
+
+		switch {
+		case thenTerm && elseTerm:
+			return st, true
+		case thenTerm:
+			return elseOut, false
+		case elseTerm:
+			return thenOut, false
+		default:
+			return mergeStreamDeadlineStates(thenOut, elseOut), false
+		}
+
+	case *ast.ForStmt:
+		st.lastFlushErrVar = ""
+		if st.unresetFlushPos != token.NoPos {
+			w.recordViolation(st.unresetFlushPos)
+			st.unresetFlushPos = token.NoPos
+			st.unresetFlushLoop = false
+		}
+		if typed.Init != nil {
+			var initTerm bool
+			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
+			if initTerm {
+				return st, true
+			}
+			st.lastFlushErrVar = ""
+		}
+		if typed.Cond != nil {
+			w.walkExpr(typed.Cond, &st, loopDepth)
+		}
+		return w.walkLoopBody(typed.Body, typed.Post, st, loopDepth)
+
+	case *ast.RangeStmt:
+		st.lastFlushErrVar = ""
+		if st.unresetFlushPos != token.NoPos {
+			w.recordViolation(st.unresetFlushPos)
+			st.unresetFlushPos = token.NoPos
+			st.unresetFlushLoop = false
+		}
+		w.walkExpr(typed.X, &st, loopDepth)
+		return w.walkLoopBody(typed.Body, nil, st, loopDepth)
+
+	case *ast.SelectStmt:
+		st.lastFlushErrVar = ""
+		if st.unresetFlushPos != token.NoPos {
+			w.recordViolation(st.unresetFlushPos)
+			st.unresetFlushPos = token.NoPos
+			st.unresetFlushLoop = false
+		}
+		if typed.Body == nil || len(typed.Body.List) == 0 {
+			return st, true
+		}
+		var localBreaks []streamDeadlineState
+		var exitStates []streamDeadlineState
+		for _, raw := range typed.Body.List {
+			cc, ok := raw.(*ast.CommClause)
+			if !ok {
+				continue
+			}
+			caseState := st
+			if cc.Comm != nil {
+				var commTerm bool
+				caseState, commTerm = w.walkStmt(cc.Comm, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks)
+				if commTerm {
+					continue
+				}
+			}
+			caseOut, caseTerm := w.walkStmts(cc.Body, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks)
+			if !caseTerm {
+				exitStates = append(exitStates, caseOut)
+			}
+		}
+		exitStates = append(exitStates, localBreaks...)
+		if len(exitStates) == 0 {
+			return st, true
+		}
+		merged := exitStates[0]
+		for _, next := range exitStates[1:] {
+			merged = mergeStreamDeadlineStates(merged, next)
+		}
+		return merged, false
+
+	case *ast.SwitchStmt:
+		st.lastFlushErrVar = ""
+		if typed.Init != nil {
+			var initTerm bool
+			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
+			if initTerm {
+				return st, true
+			}
+			st.lastFlushErrVar = ""
+		}
+		if typed.Tag != nil {
+			w.walkExpr(typed.Tag, &st, loopDepth)
+		}
+		return w.walkSwitchBody(typed.Body, st, loopDepth)
+
+	case *ast.TypeSwitchStmt:
+		st.lastFlushErrVar = ""
+		if typed.Init != nil {
+			var initTerm bool
+			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
+			if initTerm {
+				return st, true
+			}
+			st.lastFlushErrVar = ""
+		}
+		if typed.Assign != nil {
+			var assignTerm bool
+			st, assignTerm = w.walkStmt(typed.Assign, st, loopDepth, bkind, breakStates)
+			if assignTerm {
+				return st, true
+			}
+			st.lastFlushErrVar = ""
+		}
+		return w.walkSwitchBody(typed.Body, st, loopDepth)
+
+	default:
+		st.lastFlushErrVar = ""
+		return st, false
+	}
+}
+
+func (w *streamDeadlineWalker) walkLoopBody(body *ast.BlockStmt, post ast.Stmt, preLoop streamDeadlineState, loopDepth int) (streamDeadlineState, bool) {
+	if body == nil {
+		return preLoop, false
+	}
+	iterOut, iterTerm := w.walkStmts(body.List, preLoop, loopDepth+1, breakableLoop, nil)
+	if !iterTerm && post != nil {
+		iterOut, iterTerm = w.walkStmt(post, iterOut, loopDepth+1, breakableLoop, nil)
+	}
+	if !iterTerm && iterOut.unresetFlushPos != token.NoPos {
+		w.recordViolation(iterOut.unresetFlushPos)
+		iterOut.unresetFlushPos = token.NoPos
+		iterOut.unresetFlushLoop = false
+	}
+	// If iteration 1 left a non-zero deadline armed (without flushing yet), check a second pass
+	// so a cross-iteration SetWriteDeadline -> next-iteration Flush is also caught.
+	if !iterTerm && iterOut.nonZeroArmed && !preLoop.nonZeroArmed {
+		pass2In := mergeStreamDeadlineStates(preLoop, iterOut)
+		pass2In.unresetFlushPos = token.NoPos
+		pass2In.unresetFlushLoop = false
+		pass2Out, pass2Term := w.walkStmts(body.List, pass2In, loopDepth+1, breakableLoop, nil)
+		if !pass2Term && post != nil {
+			pass2Out, pass2Term = w.walkStmt(post, pass2Out, loopDepth+1, breakableLoop, nil)
+		}
+		if !pass2Term && pass2Out.unresetFlushPos != token.NoPos {
+			w.recordViolation(pass2Out.unresetFlushPos)
+			pass2Out.unresetFlushPos = token.NoPos
+			pass2Out.unresetFlushLoop = false
+		}
+		iterOut = pass2Out
+	}
+	if iterTerm {
+		return preLoop, false
+	}
+	return mergeStreamDeadlineStates(preLoop, iterOut), false
+}
+
+func (w *streamDeadlineWalker) walkSwitchBody(body *ast.BlockStmt, st streamDeadlineState, loopDepth int) (streamDeadlineState, bool) {
+	if body == nil || len(body.List) == 0 {
+		return st, false
+	}
+	var (
+		localBreaks      []streamDeadlineState
+		exitStates       []streamDeadlineState
+		hasDefault       bool
+		hasFallthroughIn bool
+		fallthroughState streamDeadlineState
+	)
+	for _, raw := range body.List {
+		cc, ok := raw.(*ast.CaseClause)
+		if !ok {
+			continue
+		}
+		if cc.List == nil {
+			hasDefault = true
+		}
+		caseState := st
+		for _, expr := range cc.List {
+			w.walkExpr(expr, &caseState, loopDepth)
+		}
+		if hasFallthroughIn {
+			caseState = mergeStreamDeadlineStates(caseState, fallthroughState)
+			hasFallthroughIn = false
+		}
+		stmts := cc.Body
+		endsWithFallthrough := false
+		if len(stmts) > 0 {
+			if br, ok := stmts[len(stmts)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+				endsWithFallthrough = true
+				stmts = stmts[:len(stmts)-1]
+			}
+		}
+		caseOut, caseTerm := w.walkStmts(stmts, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks)
+		if !caseTerm {
+			if endsWithFallthrough {
+				hasFallthroughIn = true
+				fallthroughState = caseOut
+			} else {
+				exitStates = append(exitStates, caseOut)
+			}
+		}
+	}
+	if !hasDefault {
+		exitStates = append(exitStates, st)
+	}
+	exitStates = append(exitStates, localBreaks...)
+	if len(exitStates) == 0 {
+		return st, true
+	}
+	merged := exitStates[0]
+	for _, next := range exitStates[1:] {
+		merged = mergeStreamDeadlineStates(merged, next)
+	}
+	return merged, false
+}
+
+func (w *streamDeadlineWalker) walkExpr(expr ast.Expr, st *streamDeadlineState, loopDepth int) {
+	if expr == nil {
+		return
+	}
+	ast.Inspect(expr, func(node ast.Node) bool {
+		if node == nil {
+			return false
+		}
+		// Keep nested closures isolated from their enclosing function scope.
+		if _, isFuncLit := node.(*ast.FuncLit); isFuncLit {
+			return false
+		}
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := unwrapStreamDeadlineParens(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "SetWriteDeadline":
+			if len(call.Args) != 1 {
+				return true
+			}
+			if isZeroTimeExpr(call.Args[0], w.timeImportNames, w.timeDotImported) {
+				st.nonZeroArmed = false
+				st.unresetFlushPos = token.NoPos
+				st.unresetFlushLoop = false
+				st.lastFlushErrVar = ""
+			} else {
+				st.nonZeroArmed = true
+				st.lastFlushErrVar = ""
+			}
+		case "Flush":
+			if len(call.Args) != 0 {
+				return true
+			}
+			if st.nonZeroArmed {
+				st.unresetFlushPos = call.Pos()
+				st.unresetFlushLoop = loopDepth > 0
+			}
+		}
+		return true
+	})
+}
+
+func isFlushCallExpr(expr ast.Expr) bool {
+	call, ok := unwrapStreamDeadlineParens(expr).(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return false
+	}
+	sel, ok := unwrapStreamDeadlineParens(call.Fun).(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Flush"
+}
+
+func condImpliesFlushError(cond ast.Expr, errVar string) bool {
+	switch typed := unwrapStreamDeadlineParens(cond).(type) {
+	case *ast.BinaryExpr:
+		switch typed.Op {
+		case token.NEQ:
+			if errVar != "" && isVarNilComparison(typed.X, typed.Y, errVar) {
+				return true
+			}
+			return isFlushNilComparison(typed.X, typed.Y)
+		case token.LAND:
+			return condImpliesFlushError(typed.X, errVar) || condImpliesFlushError(typed.Y, errVar)
+		}
+	}
+	return false
+}
+
+func condStrictlyFlushNil(cond ast.Expr, errVar string) bool {
+	bin, ok := unwrapStreamDeadlineParens(cond).(*ast.BinaryExpr)
+	if !ok || bin.Op != token.EQL {
+		return false
+	}
+	if errVar != "" && isVarNilComparison(bin.X, bin.Y, errVar) {
+		return true
+	}
+	return isFlushNilComparison(bin.X, bin.Y)
+}
+
+func isVarNilComparison(x, y ast.Expr, varName string) bool {
+	return (isIdentNamed(x, varName) && isIdentNamed(y, "nil")) ||
+		(isIdentNamed(x, "nil") && isIdentNamed(y, varName))
+}
+
+func isFlushNilComparison(x, y ast.Expr) bool {
+	return (isFlushCallExpr(x) && isIdentNamed(y, "nil")) ||
+		(isIdentNamed(x, "nil") && isFlushCallExpr(y))
+}
+
+func isIdentNamed(expr ast.Expr, name string) bool {
+	ident, ok := unwrapStreamDeadlineParens(expr).(*ast.Ident)
+	return ok && ident.Name == name
+}
+
+func isDeferredZeroWriteDeadline(stmt *ast.DeferStmt, timeImportNames map[string]bool, timeDotImported bool) bool {
+	if stmt == nil || stmt.Call == nil {
+		return false
+	}
+	if isZeroWriteDeadlineCall(stmt.Call, timeImportNames, timeDotImported) {
+		return true
+	}
+	return deferredResetIIFE(stmt, timeImportNames, timeDotImported) != nil
+}
+
+func deferredResetIIFE(stmt *ast.DeferStmt, timeImportNames map[string]bool, timeDotImported bool) *ast.FuncLit {
+	if stmt == nil || stmt.Call == nil || len(stmt.Call.Args) != 0 {
+		return nil
+	}
+	fnLit, ok := unwrapStreamDeadlineParens(stmt.Call.Fun).(*ast.FuncLit)
+	if !ok || fnLit.Body == nil {
+		return nil
+	}
+	if fnLit.Type != nil && fnLit.Type.Params != nil && fnLit.Type.Params.NumFields() != 0 {
+		return nil
+	}
+	if blockUnconditionallyResetsDeadline(fnLit.Body.List, timeImportNames, timeDotImported) {
+		return fnLit
+	}
+	return nil
+}
+
+func blockUnconditionallyResetsDeadline(stmts []ast.Stmt, timeImportNames map[string]bool, timeDotImported bool) bool {
+	for _, stmt := range stmts {
+		switch typed := stmt.(type) {
+		case *ast.ExprStmt:
+			if exprHasZeroWriteDeadlineCall(typed.X, timeImportNames, timeDotImported) {
+				return true
+			}
+		case *ast.AssignStmt:
+			for _, rhs := range typed.Rhs {
+				if exprHasZeroWriteDeadlineCall(rhs, timeImportNames, timeDotImported) {
+					return true
+				}
+			}
+		case *ast.DeferStmt:
+			if isDeferredZeroWriteDeadline(typed, timeImportNames, timeDotImported) {
+				return true
+			}
+		case *ast.IfStmt:
+			if typed.Init != nil && blockUnconditionallyResetsDeadline([]ast.Stmt{typed.Init}, timeImportNames, timeDotImported) {
+				return true
+			}
+			if exprHasZeroWriteDeadlineCall(typed.Cond, timeImportNames, timeDotImported) {
+				return true
+			}
+			if typed.Else != nil &&
+				blockUnconditionallyResetsDeadline(typed.Body.List, timeImportNames, timeDotImported) &&
+				stmtUnconditionallyResetsDeadline(typed.Else, timeImportNames, timeDotImported) {
+				return true
+			}
+		case *ast.BlockStmt:
+			if blockUnconditionallyResetsDeadline(typed.List, timeImportNames, timeDotImported) {
+				return true
+			}
+		case *ast.ReturnStmt:
+			for _, res := range typed.Results {
+				if exprHasZeroWriteDeadlineCall(res, timeImportNames, timeDotImported) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func stmtUnconditionallyResetsDeadline(stmt ast.Stmt, timeImportNames map[string]bool, timeDotImported bool) bool {
+	if block, ok := stmt.(*ast.BlockStmt); ok {
+		return blockUnconditionallyResetsDeadline(block.List, timeImportNames, timeDotImported)
+	}
+	return blockUnconditionallyResetsDeadline([]ast.Stmt{stmt}, timeImportNames, timeDotImported)
+}
+
+func exprHasZeroWriteDeadlineCall(expr ast.Expr, timeImportNames map[string]bool, timeDotImported bool) bool {
+	if expr == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(expr, func(node ast.Node) bool {
+		if found || node == nil {
+			return false
+		}
+		if _, isFuncLit := node.(*ast.FuncLit); isFuncLit {
+			return false
+		}
+		if call, ok := node.(*ast.CallExpr); ok && isZeroWriteDeadlineCall(call, timeImportNames, timeDotImported) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func isZeroWriteDeadlineCall(call *ast.CallExpr, timeImportNames map[string]bool, timeDotImported bool) bool {
+	if call == nil || len(call.Args) != 1 {
+		return false
+	}
+	sel, ok := unwrapStreamDeadlineParens(call.Fun).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "SetWriteDeadline" {
+		return false
+	}
+	return isZeroTimeExpr(call.Args[0], timeImportNames, timeDotImported)
+}
+
+func isZeroTimeExpr(expr ast.Expr, timeImportNames map[string]bool, timeDotImported bool) bool {
+	lit, ok := unwrapStreamDeadlineParens(expr).(*ast.CompositeLit)
+	if !ok || len(lit.Elts) != 0 {
+		return false
+	}
+	switch typed := unwrapStreamDeadlineParens(lit.Type).(type) {
+	case *ast.SelectorExpr:
+		if typed.Sel.Name != "Time" {
+			return false
+		}
+		pkg, ok := unwrapStreamDeadlineParens(typed.X).(*ast.Ident)
+		return ok && timeImportNames[pkg.Name]
+	case *ast.Ident:
+		return timeDotImported && typed.Name == "Time"
+	default:
+		return false
+	}
+}
+
+func unwrapStreamDeadlineParens(expr ast.Expr) ast.Expr {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = paren.X
+	}
+}
+
+func compareStreamWriteDeadlineBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d unreset HTTP stream write-deadline scopes (allowed %d, lines=%v; call controller.SetWriteDeadline(time.Time{}) immediately after Flush() so Go's HTTP/2 per-stream write timer does not fire RST_STREAM during idle intervals)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale stream write-deadline baseline for %s: reduced from %d to %d (shrink baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}

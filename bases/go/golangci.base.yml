@@ -1,0 +1,86 @@
+# Canonical golangci-lint v2 baseline (23 high-signal linters).
+# Replace <MODULE_PATH> and chassis package paths in settings.depguard before use.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  relative-path-mode: gomod
+
+linters:
+  default: none
+  enable:
+    - bodyclose      # D2-OUT: HTTP response bodies must be closed
+    - contextcheck   # D2-OBS: pass inherited context.Context instead of creating background context
+    - copyloopvar    # Go 1.22+ loop-variable copy cleanup
+    - depguard       # D1-BOUND / D2-*: enforce single-owner Service Chassis imports
+    - errcheck       # D2-ERR: never silently ignore returned errors
+    - errname        # D2-ERR: FooError types and ErrFoo sentinels
+    - errorlint      # D2-ERR: use %w, errors.Is, and errors.As instead of raw == / type assertions
+    - forbidigo      # D2-OBS: ban raw stdlib log/fmt printing outside CLI entrypoints
+    - govet          # Standard Go vet checks
+    - ineffassign    # Detect dead assignments
+    - intrange       # Modern integer range loops
+    - misspell       # Catch common identifier/comment typos
+    - modernize      # Idiomatic modern Go stdlib constructs
+    - nilerr         # D2-ERR: catch returning nil error when err != nil
+    - noctx          # D2-OUT / D2-OBS: outbound HTTP requests must carry context.Context
+    - nolintlint     # D4-GUARD: every //nolint must name a specific linter and state a reason
+    - revive         # Targeted signature & naming discipline (see settings.revive)
+    - sqlclosecheck  # D2-TX: sql.Rows and sql.Stmt must be closed on all paths
+    - staticcheck    # Comprehensive static bug & deprecation analysis
+    - unconvert      # Remove redundant type conversions
+    - unused         # Prune dead types, funcs, and fields
+    - usestdlibvars  # Use http.StatusOK / http.MethodGet constants instead of magic literals
+    - wastedassign   # Remove overwritten unread assignments
+
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    revive:
+      rules:
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T"
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
+          pkg: ^log$
+          msg: "use the structured context logger from the observability chassis instead of stdlib log"
+        - pattern: ^fmt\.(Print|Printf|Println)$
+          pkg: ^fmt$
+          msg: "use structured logging instead of fmt.Print* outside cmd/"
+
+    depguard:
+      rules:
+        config-injected-from-composition-root:
+          files:
+            - "**/internal/**/*.go"
+            - "!**/internal/platform/config/**/*.go"
+            - "!**/cmd/**/*.go"
+          deny:
+            - pkg: "<MODULE_PATH>/internal/platform/config"
+              desc: "business modules must receive narrow config structs from cmd/ composition roots, not import global config"
+        subprocess-via-platform-owner:
+          files:
+            - $all
+            - "!$test"
+            - "!**/internal/platform/**"
+          deny:
+            - pkg: "os/exec"
+              desc: "subprocesses must run through the bounded platform admission owner, never directly from business packages"
+
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: ^cmd/
+        linters: [forbidigo]
+      - path: _test\.go
+        linters: [forbidigo]

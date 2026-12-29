@@ -1,0 +1,274 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D1-DATA / D4-GUARD Bounded Multi-Row SQL Query Guard (L2 static heuristic, stdlib only).
+// Multi-row `.Query` / `.QueryContext` / `.Select` / `.SelectContext` calls with a static
+// `SELECT` statement that omits an outer-query numeric/parameterized `LIMIT` or `FETCH FIRST/NEXT`
+// create unbounded memory growth as table cardinality scales.
+// - Supports both database/sql (`db.Query(sql, args...)`) and pgx (`db.Query(ctx, sql, args...)`) signatures.
+// - Strips parenthesized subqueries/CTEs before checking for a row bound so an inner `LIMIT` never masks an unbounded outer `SELECT`.
+// - Explicitly rejects `LIMIT ALL` because PostgreSQL treats `LIMIT ALL` identically to omitting `LIMIT`.
+// - Single-row `.QueryRow` / `.QueryRowContext` calls are exempt.
+// Note: this is a static AST/regex heuristic and cannot prove dynamically built SQL is bounded.
+
+// Directories skipped because their queries are generated or non-runtime fixtures.
+var unboundedQuerySkippedDirs = []string{".git", "vendor", "node_modules", "testdata", "generated", "sqlc", "gen"}
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyUnboundedQueryBaseline = map[string]int{}
+
+var (
+	multiRowSelectLeadRe = regexp.MustCompile(`(?is)^\s*(?:--\s*[^\n]*\n\s*)*(?:WITH\b[\s\S]+?\)\s*)?SELECT\b`)
+	rowBoundClauseRe     = regexp.MustCompile(`(?i)\b(?:LIMIT\s+(?:\$\d+\b|\?(?:\s|$|;|,|\))|:[a-zA-Z_][a-zA-Z0-9_]*\b|\d+\b)|FETCH\s+(?:FIRST|NEXT)\b)`)
+)
+
+func TestMultiRowSQLQueriesAreBounded(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanUnboundedMultiRowQueries(root)
+	if err != nil {
+		t.Fatalf("scan multi-row SQL queries: %v", err)
+	}
+	problems := compareUnboundedQueryBaseline(actual, legacyUnboundedQueryBaseline)
+	if len(problems) > 0 {
+		t.Fatalf("D1-DATA unbounded multi-row SQL SELECT queries (add an explicit outer LIMIT / cursor page bound or use QueryRow for single-row lookups):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestMultiRowSQLQueriesAreBoundedDetectsPlantedViolation(t *testing.T) {
+	const src = `package sample
+
+const (
+	unboundedConst = "SELECT id, name FROM items WHERE tenant_id = $1 ORDER BY created_at DESC"
+	boundedConst   = "SELECT id, name FROM items WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2"
+)
+
+func repo(db any, ctx any) {
+	_ = db
+	db.Query(ctx, "SELECT id FROM items WHERE tenant_id = $1")
+	db.Query("SELECT id FROM items")
+	db.QueryContext(ctx, unboundedConst, "t1")
+	db.SelectContext(ctx, nil, "WITH cte AS (SELECT id FROM other LIMIT 5) SELECT id FROM items")
+	db.Query(ctx, "SELECT id FROM items LIMIT ALL")
+	db.Query(ctx, boundedConst, "t1", 50)
+	db.Query("SELECT id FROM items LIMIT ?", 20)
+	db.Query(ctx, "SELECT id FROM items FETCH FIRST 20 ROWS ONLY")
+	db.QueryRow(ctx, "SELECT count(*) FROM items WHERE tenant_id = $1")
+	db.Query(ctx, "INSERT INTO items (id) VALUES ($1) RETURNING id")
+}
+`
+	lines, err := parseUnboundedMultiRowQueryLines("repo.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lines, []int{10, 11, 12, 13, 14}) {
+		t.Fatalf("expected unbounded multi-row SELECT on lines [10 11 12 13 14], got %v", lines)
+	}
+	problems := compareUnboundedQueryBaseline(map[string][]int{"internal/repo.go": {10}}, map[string]int{"internal/stale.go": 1})
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func scanUnboundedMultiRowQueries(moduleRoot string) (map[string][]int, error) {
+	hits := map[string][]int{}
+	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if slices.Contains(unboundedQuerySkippedDirs, d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		lines, err := parseUnboundedMultiRowQueryLines(path, nil)
+		if err != nil {
+			return err
+		}
+		if len(lines) > 0 {
+			rel, _ := filepath.Rel(moduleRoot, path)
+			hits[filepath.ToSlash(rel)] = lines
+		}
+		return nil
+	})
+	return hits, err
+}
+
+// stripParenthesized removes nested (...) groups (preserving quoted literals) so an inner
+// CTE or subquery LIMIT does not fool the outer-query row-bound check.
+func stripParenthesized(sql string) string {
+	var b strings.Builder
+	b.Grow(len(sql))
+	depth := 0
+	inSingle := false
+	for i := 0; i < len(sql); i++ {
+		ch := sql[i]
+		if ch == '\'' {
+			if inSingle && i+1 < len(sql) && sql[i+1] == '\'' {
+				if depth == 0 {
+					b.WriteByte(ch)
+					b.WriteByte(sql[i+1])
+				}
+				i++
+				continue
+			}
+			inSingle = !inSingle
+			if depth == 0 {
+				b.WriteByte(ch)
+			}
+			continue
+		}
+		if !inSingle {
+			if ch == '(' {
+				depth++
+				continue
+			}
+			if ch == ')' && depth > 0 {
+				depth--
+				b.WriteByte(' ')
+				continue
+			}
+		}
+		if depth == 0 {
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
+
+func extractSQLArg(methodName string, args []ast.Expr, consts map[string]string) (string, bool) {
+	var candidateIndices []int
+	switch methodName {
+	case "Query":
+		// database/sql: Query(query, args...); pgx: Query(ctx, query, args...)
+		candidateIndices = []int{0, 1}
+	case "QueryContext":
+		candidateIndices = []int{1}
+	case "Select":
+		// sqlx: Select(dest, query, args...); some wrappers: Select(query, args...)
+		candidateIndices = []int{1, 0}
+	case "SelectContext":
+		candidateIndices = []int{2, 1}
+	default:
+		return "", false
+	}
+	for _, idx := range candidateIndices {
+		if idx < len(args) {
+			if sqlText, ok := evalStaticStringExpr(args[idx], consts); ok {
+				return sqlText, true
+			}
+		}
+	}
+	return "", false
+}
+
+func parseUnboundedMultiRowQueryLines(filename string, src any) ([]int, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	consts := map[string]string{}
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, ident := range vs.Names {
+				if i < len(vs.Values) {
+					if val, ok := evalStaticStringExpr(vs.Values[i], consts); ok {
+						consts[ident.Name] = val
+					}
+				}
+			}
+		}
+	}
+
+	var lines []int
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		sqlText, ok := extractSQLArg(sel.Sel.Name, call.Args, consts)
+		if !ok {
+			return true
+		}
+		if multiRowSelectLeadRe.MatchString(sqlText) && !rowBoundClauseRe.MatchString(stripParenthesized(sqlText)) {
+			lines = append(lines, fset.Position(sel.Sel.Pos()).Line)
+		}
+		return true
+	})
+	return lines, nil
+}
+
+func evalStaticStringExpr(expr ast.Expr, consts map[string]string) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(e.Value)
+		return s, err == nil
+	case *ast.Ident:
+		s, ok := consts[e.Name]
+		return s, ok
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		left, lok := evalStaticStringExpr(e.X, consts)
+		right, rok := evalStaticStringExpr(e.Y, consts)
+		if !lok || !rok {
+			return "", false
+		}
+		return left + right, true
+	case *ast.ParenExpr:
+		return evalStaticStringExpr(e.X, consts)
+	default:
+		return "", false
+	}
+}
+
+func compareUnboundedQueryBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d unbounded multi-row SELECT queries (allowed %d, lines=%v)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale unbounded-query baseline for %s: reduced from %d to %d (update baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}

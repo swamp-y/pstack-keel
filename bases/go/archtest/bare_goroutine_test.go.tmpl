@@ -1,0 +1,146 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Template: D2-ASYNC Bare & Unrecovered Goroutine Ban (stdlib only).
+// In Go, recover() only catches panics on the current goroutine stack; a bare `go func()`,
+// `sync.WaitGroup.Go(...)`, `errgroup.Group.Go(...)`, or `errgroup.Group.TryGo(...)` panic
+// crashes the entire server process.
+// Confine raw goroutine launches to a single panic-safe concurrency package.
+
+// TODO: set to the single chassis directory allowed to spawn raw goroutines.
+var allowedRawGoroutineDirs = []string{"internal/platform/safego"}
+
+// Package/receiver identifiers allowed to expose a 1-arg `.Go(fn)` helper that already recovers panics.
+// Multi-arg helpers such as `safego.Go(ctx, logger, name, fn)` or `g.Go(ctx, logger, name, fn)` pass automatically.
+var allowedSafeGoReceivers = []string{"safego"}
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyBareGoroutineBaseline = map[string]int{}
+
+func TestNoBareGoroutinesOutsideChassis(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanBareGoroutines(root, allowedRawGoroutineDirs)
+	if err != nil {
+		t.Fatalf("scan bare goroutines: %v", err)
+	}
+	problems := compareGoroutineBaseline(actual, legacyBareGoroutineBaseline)
+	if len(problems) > 0 {
+		t.Fatalf("D2-ASYNC unrecovered goroutine violations (use the panic-safe concurrency chassis helper):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestNoBareGoroutinesDetectsPlantedViolation(t *testing.T) {
+	const src = `package sample
+
+import "sync"
+
+func work() {}
+func handler() {
+	go func() {}()
+	go work()
+	var wg sync.WaitGroup
+	wg.Go(func() {})
+	eg.TryGo(func() error { return nil })
+	safego.Go(func() {})
+	g.Go(ctx, logger, "sample.op", func() {})
+}
+`
+	lines, err := parseUnrecoveredGoroutineLines("sample.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(lines, []int{7, 8, 10, 11}) {
+		t.Fatalf("expected unrecovered goroutines on lines [7 8 10 11], got %v", lines)
+	}
+	problems := compareGoroutineBaseline(map[string][]int{"internal/a.go": {10}}, map[string]int{"internal/stale.go": 1})
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func scanBareGoroutines(moduleRoot string, allowedDirs []string) (map[string][]int, error) {
+	hits := map[string][]int{}
+	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" || name == "node_modules" || name == "testdata" {
+				return filepath.SkipDir
+			}
+			relDir, relErr := filepath.Rel(moduleRoot, path)
+			if relErr == nil && slices.Contains(allowedDirs, filepath.ToSlash(relDir)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		lines, err := parseUnrecoveredGoroutineLines(path, nil)
+		if err != nil {
+			return err
+		}
+		if len(lines) > 0 {
+			rel, _ := filepath.Rel(moduleRoot, path)
+			hits[filepath.ToSlash(rel)] = lines
+		}
+		return nil
+	})
+	return hits, err
+}
+
+func parseUnrecoveredGoroutineLines(filename string, src any) ([]int, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var lines []int
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.GoStmt:
+			lines = append(lines, fset.Position(node.Go).Line)
+		case *ast.CallExpr:
+			sel, ok := node.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Go" && sel.Sel.Name != "TryGo") || len(node.Args) != 1 {
+				return true
+			}
+			if ident, ok := sel.X.(*ast.Ident); ok && slices.Contains(allowedSafeGoReceivers, ident.Name) {
+				return true
+			}
+			lines = append(lines, fset.Position(sel.Sel.Pos()).Line)
+		}
+		return true
+	})
+	return lines, nil
+}
+
+func compareGoroutineBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d unrecovered goroutine launches (allowed %d, lines=%v)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale bare-goroutine baseline for %s: reduced from %d to %d (update baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
