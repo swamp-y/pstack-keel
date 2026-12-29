@@ -60,6 +60,17 @@ Or: `npx open-pstack --only codex`.
 
 ## Step 2: Install `pstack-keel`
 
+### Option A: Try a Single Skill Without Cloning (`npx skills`)
+
+Want to test `sonar` or `lighthouse` before installing the full pack? Install any individual skill globally via the Skills CLI (skills only; does not install `~/.agents/playbooks/`; set `DISABLE_TELEMETRY=1` if desired):
+
+```bash
+npx skills add -g swamp-y/pstack-keel --skill sonar
+npx skills add -g swamp-y/pstack-keel --skill lighthouse
+```
+
+### Option B: Install the Full Pack (All 21 Skills + 4 Playbooks)
+
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
 cd pstack-keel

@@ -85,6 +85,16 @@ flowchart LR
 
 需要 **Node.js 20+**（零第三方 npm 依赖；部分辅助脚本视场景需要 `git`、手动 `--online` 联网或 Go 工具链，详见 [完整安装指南](./docs/getting-started.md)）：
 
+**5 秒单装试玩（无需克隆整仓）：**
+
+```bash
+# 通过 Skills CLI 全局单装任意一个技能（仅安装 Skill；如需 4 个 Playbook 请使用下方完整安装）
+npx skills add -g swamp-y/pstack-keel --skill sonar
+npx skills add -g swamp-y/pstack-keel --skill lighthouse
+```
+
+**或完整安装全部 21 个技能 + 4 个 Playbook（带同名冲突保护与干净卸载）：**
+
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
 cd pstack-keel

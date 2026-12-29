@@ -85,6 +85,16 @@ See **6 full walkthroughs** in **[docs/use-cases.md](./docs/use-cases.md)**.
 
 Requires **Node.js 20+** (zero third-party npm packages; specific helper scripts also use `git`, opt-in `--online` registry queries, or Go tools—see [Getting Started](./docs/getting-started.md)).
 
+**Try one skill in 5 seconds (no clone needed):**
+
+```bash
+# Install a single skill globally via Vercel's Skills CLI (skills only; playbooks require the full installer below)
+npx skills add -g swamp-y/pstack-keel --skill sonar
+npx skills add -g swamp-y/pstack-keel --skill lighthouse
+```
+
+**Or install the full pack (all 21 skills + 4 playbooks + ownership-safe uninstall):**
+
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
 cd pstack-keel
