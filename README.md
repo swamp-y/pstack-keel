@@ -1,6 +1,6 @@
 <div align="center">
 
-# pstack-keel
+# ⚓ pstack-keel
 
 **Help AI coding agents map hidden impact before editing, challenge shaky decisions with verified evidence, and catch missed changes before shipping.**
 
@@ -40,6 +40,24 @@
 | **[`transplant`](./skills/transplant/SKILL.md)** | Extracts a structure-free behavior dossier (`KEEP`/`ADAPT`/`DROP`) from a legacy repo, then re-implements natively in a fresh context on the target repo's chassis without carrying over rot. |
 
 Browse all 21 skills & 4 playbooks in **[Skills Handbook](./docs/skills-guide.md)** (includes `discuss`, `converge`, `ship`, `stack`, `doc-maintain`, `repo-hygiene`, `script-it`, `debrief`, `folio`, and 4 passive principles).
+
+---
+
+## How It Fits Together
+
+```mermaid
+flowchart LR
+    A["1. Pre-Change Radar<br/>sonar · lighthouse<br/>teardown · spark · discuss"] --> B["2. Inner Loop (pstack)<br/>poteto-mode · architect<br/>tdd · arena · implement"]
+    B --> C["3. Multi-Lens Review<br/>review-gate -> pr-review R1-R8<br/>+ 3-Contract Compliance"]
+    C --> D["4. Safe Delivery<br/>airlock · ship"]
+    E["Repo Keel & Guardrails<br/>keel · doc-maintain · repo-hygiene · bases/go"] -. "L1-L3 Mechanical Checks" .-> B
+    C -. "Promote recurring L5 -> L1-L3" .-> E
+    style A fill:#1e3a5f,color:#fff,stroke:#38bdf8
+    style B fill:#312e81,color:#fff,stroke:#818cf8
+    style C fill:#7c2d12,color:#fff,stroke:#fb923c
+    style D fill:#14532d,color:#fff,stroke:#4ade80
+    style E fill:#0f172a,color:#e2e8f0,stroke:#2dd4bf,stroke-dasharray: 4 3
+```
 
 ---
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-# pstack-keel
+# ⚓ pstack-keel
 
 **让 AI 编程助手在动手前查清影响，在做决定时验证依据，在交付前发现遗漏。**
 
@@ -40,6 +40,24 @@
 | **[`transplant`](./skills/transplant/SKILL.md)** | 从旧项目提取不含旧结构的行为档案（`KEEP`/`ADAPT`/`DROP`），再在新上下文按目标项目底座原生重写，避免把旧债一起抄过来。 |
 
 查看全部 21 个技能与 4 个 Playbook：前往 **[技能使用手册](./docs/skills-guide.md)**（另含 `discuss`、`converge`、`ship`、`stack`、`doc-maintain`、`repo-hygiene`、`script-it`、`debrief`、`folio` 及 4 个后台原则）。
+
+---
+
+## 工作流全景
+
+```mermaid
+flowchart LR
+    A["1. 改前勘察与校准<br/>sonar · lighthouse<br/>teardown · spark · discuss"] --> B["2. 内环编码 (pstack)<br/>poteto-mode · architect<br/>tdd · arena · 编码实现"]
+    B --> C["3. 多视角审查与三契约验收<br/>review-gate -> pr-review R1-R8<br/>PRODUCT / DESIGN / REVIEW"]
+    C --> D["4. 受控发布与交付<br/>airlock · ship"]
+    E["仓库龙骨与机械护栏<br/>keel · doc-maintain · repo-hygiene · bases/go"] -. "L1-L3 机械防线" .-> B
+    C -. "高频审查缺陷升格为 L1-L3" .-> E
+    style A fill:#1e3a5f,color:#fff,stroke:#38bdf8
+    style B fill:#312e81,color:#fff,stroke:#818cf8
+    style C fill:#7c2d12,color:#fff,stroke:#fb923c
+    style D fill:#14532d,color:#fff,stroke:#4ade80
+    style E fill:#0f172a,color:#e2e8f0,stroke:#2dd4bf,stroke-dasharray: 4 3
+```
 
 ---
 
