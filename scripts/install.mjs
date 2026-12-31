@@ -95,6 +95,7 @@ const selectedTargets =
     : [target];
 
 const playbooksDest = path.join(home, '.agents', 'playbooks');
+const agentsRootDest = path.join(home, '.agents');
 
 function sha256File(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
@@ -330,11 +331,19 @@ function processGroup(destDir, items) {
 
 const skillItems = skillNames.map((name) => ({ name, src: path.join(srcSkillsDir, name) }));
 const playbookItems = playbookFiles.map((name) => ({ name, src: path.join(srcPlaybooksDir, name) }));
+const engineeringItem = fs.existsSync(path.join(repoRoot, 'engineering.md'))
+  ? [{ name: 'engineering.md', src: path.join(repoRoot, 'engineering.md') }]
+  : [];
+const docRefsItem = fs.existsSync(path.join(scriptsDir, 'doc-refs.mjs'))
+  ? [{ name: 'doc-refs.mjs', src: path.join(scriptsDir, 'doc-refs.mjs') }]
+  : [];
 
 for (const t of selectedTargets) {
   processGroup(harnessSkillDirs[t], skillItems);
+  processGroup(path.join(path.dirname(harnessSkillDirs[t]), 'scripts'), docRefsItem);
 }
 processGroup(playbooksDest, playbookItems);
+processGroup(agentsRootDest, engineeringItem);
 
 const prefix = dryRun ? '[dry-run] ' : '';
 const codexNote =

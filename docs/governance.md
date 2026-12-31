@@ -43,8 +43,8 @@ flowchart TD
 | **`D2`** | **Service Chassis** | Single owner per cross-cutting concern (auth, errors, tx, config, async, outbound HTTP, observability, UI primitives) |
 | **`D3`** | **Cross-Layer Contracts** | Single source of truth for enums/units/timezones, zero silent enum fallback, Expand-and-Contract evolution |
 | **`D4`** | **Guardrail & Verification Health** | Identical local & CI gates, planted-violation proof, shrink-only legacy ratchets (or pre-launch zero-ratchet) |
-| **`D5`** | **Security & Supply Chain** | Parse-don't-validate at trust boundaries, zero committed secrets, pinned lockfiles, dependency freshness (`stack`) |
-| **`D6`** | **Ops & Lean Engineering Docs** | Graceful shutdown, fast rollback, and concise, maintained repository documentation (`doc-maintain`) |
+| **`D5`** | **Security & Supply Chain** | Parse-don't-validate at trust boundaries, zero committed secrets, pinned lockfiles, dependency freshness (`teardown/scripts/stack.mjs`) |
+| **`D6`** | **Ops & Lean Engineering Docs** | Graceful shutdown, fast rollback, and concise, maintained repository documentation (`curate` + `scripts/doc-refs.mjs`) |
 
 ---
 

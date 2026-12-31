@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **Redistribution & Attribution Scope**
-> `pstack-keel` is an independent MIT-licensed project. It does **not** redistribute upstream `pstack` plugin packages or third-party skill files. Playbook extensions (`playbooks/review-gate.md`, `playbooks/discuss-first.md`) intentionally include short upstream step-title anchors solely so `pstack`'s extension mechanism can attach cleanly at the right step.
+> `pstack-keel` is an independent MIT-licensed project. It does **not** redistribute upstream `pstack` plugin packages or third-party skill files. Playbook extensions (`playbooks/feature-guidance.md`, `playbooks/review-gate.md`, `playbooks/discuss-first.md`) intentionally include short upstream step-title anchors solely so `pstack`'s extension mechanism can attach cleanly at the right step.
 
 We credit upstream ecosystems and community inspirations transparently and encourage users to explore and install the original projects directly.
 
@@ -23,7 +23,7 @@ Install these directly from their authors if you want the full stack; `pstack-ke
 
 | Companion Skill | Upstream Repository | Complementary Role |
 | --- | --- | --- |
-| `ce-simplify-code` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) | Optional pre-review simplification pass in `playbooks/review-gate.md`. |
+| `ce-simplify-code` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) | Optional pre-review simplification pass alongside `engineering.md`. |
 | `impeccable` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Optional live browser UI/UX design critique complementing `pr-review` R7 and `folio`. |
 | `codebase-design` & `domain-modeling` | [mattpocock/skills](https://github.com/mattpocock/skills) | Deep-module design vocabulary and glossary/ADR modeling paired with `principle-stratified-architecture`. |
 | `module-boundaries` | [codybrom/clairvoyance](https://github.com/codybrom/clairvoyance) | Evaluating when tightly coupled modules should merge or split. |
@@ -36,7 +36,7 @@ We selectively drew design inspiration from ideas across the open-source AI engi
 
 | Project | Design Idea That Inspired Us | Where the Idea Appears in `pstack-keel` |
 | --- | --- | --- |
-| **[obra/superpowers](https://github.com/obra/superpowers)** | Anti-performative code review handling (`receiving-code-review`) & verifying reviewer YAGNI claims against live call sites | `playbooks/review-gate.md` (Step 4) |
+| **[obra/superpowers](https://github.com/obra/superpowers)** | Anti-performative code review handling (`receiving-code-review`) & verifying reviewer YAGNI claims against live call sites | `playbooks/review-gate.md` (Step 3) |
 | **[DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)** | Explicit `shortcut:` ceiling annotations, trigger-decay checks, and exempting bounded shortcuts from premature abstraction | `skills/sonar`, `skills/pr-review` (R5), `playbooks/review-gate.md` |
 | **[trailofbits/skills](https://github.com/trailofbits/skills)** | Seed-to-repo variant analysis, silent error swallowing audits, fail-open checks, and per-file falsification | `skills/pr-review` (R1 & R3), `skills/sonar` (L1) |
 | **[garrytan/gstack](https://github.com/garrytan/gstack)** | Explicit scope-posture calibration before designing (trimming ceremony vs. holding bounds vs. expanding scope) | `skills/lighthouse`, `skills/spark` |

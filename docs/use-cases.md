@@ -21,7 +21,7 @@
    - **Horizontal:** Sibling state machines (invoice/trial states) that shouldn't silently diverge.
    - **Temporal:** Mixed-version rolling-deploy skew (old workers reading `"paused"` rows written by new API pods).
    - **Substrate ceilings:** Retry budgets and DB lock contention.
-3. Follow with `/lighthouse` to evaluate whether a dedicated queue beats a database-backed outbox on your real load and VM budget, or `/teardown` to compare mature libraries via `skills/stack/scripts/stack.mjs --packages`.
+3. Follow with `/lighthouse` to evaluate whether a dedicated queue beats a database-backed outbox on your real load and VM budget, or `/teardown` to compare mature libraries via `skills/teardown/scripts/stack.mjs --packages`.
 
 **Expected Before vs. After Difference:**
 ```diff
@@ -37,7 +37,7 @@
 
 ---
 
-## Case 2: Stopping Code Rot in an Existing Repository (`keel` + `bases/go/` + `doc-maintain`)
+## Case 2: Stopping Code Rot in an Existing Repository (`keel` + `bases/go/` + `doc-refs.mjs`)
 
 **Scenario:** After months of rapid AI-assisted edits, modules cross-query each other's tables, `AGENTS.md` grew into hundreds of lines of prose new sessions ignore, and review comments keep repeating.
 
@@ -48,9 +48,9 @@
 
 **What runs:**
 1. Runs existing repo lint/test commands first (no up-front questionnaire).
-2. Audits live hotspot code against **6 Dimensions (`D1–D6`)** and (for Go repos) runs `bases/go/check-go-base-drift.mjs` as a discovery probe, verifying actual test execution rather than trusting regex hits alone.
-3. Delivers a **`<= 3`-screen plain-language remediation report** with exact `file:line` evidence and copyable `L1–L3` checks (such as Go stdlib AST architecture tests from `bases/go/archtest/`).
-4. Pairs with `doc-maintain` (`skills/doc-maintain/scripts/doc-refs.mjs`) to trim `AGENTS.md` into a lean routing map and move irreducible soft rules into `PRODUCT.md`, `DESIGN.md`, and `REVIEW.md`.
+2. Audits live hotspot code against **6 Dimensions (`D1–D6`)** and tracked-file hygiene/portability; for Go repos, runs `bases/check-all-drift.mjs` (or `bases/go/check-go-base-drift.mjs`) as a discovery probe, verifying actual test execution rather than trusting regex hits alone.
+3. Delivers a **`<= 3`-screen plain-language remediation report** with exact `file:line` evidence and copyable `L1–L3` checks (such as the 9 Go stdlib AST architecture guard templates under `bases/go/archtest/`).
+4. Pairs with `curate` and `scripts/doc-refs.mjs` to trim `AGENTS.md` into a lean routing map and move irreducible soft rules into `PRODUCT.md`, `DESIGN.md`, and `REVIEW.md`.
 
 **Expected Before vs. After Difference:**
 ```diff
@@ -59,7 +59,7 @@
 -   - Parallel ad-hoc HTTP clients and cross-module SQL table access
 -   - Same architecture mistakes caught manually during PR review
 
-+ After keel + bases/go + doc-maintain:
++ After keel + bases/go + doc-refs.mjs:
 +   - Lean AGENTS.md routing map + workflow-bound PRODUCT.md / DESIGN.md / REVIEW.md contracts
 +   - L2 AST architecture tests fail `go test` deterministically on boundary violations
 +   - Single canonical Service Chassis client enforced by linter; recurring L5 review findings promoted to L2
@@ -67,20 +67,20 @@
 
 ---
 
-## Case 3: Shipping a High-Bar Core Feature End-to-End (`craft-feature` -> `review-gate` -> `pr-review` -> `ship`)
+## Case 3: Shipping a High-Bar Core Feature End-to-End (`feature-guidance` -> `review-gate` -> `pr-review` -> `ship`)
 
 **Scenario:** Building a complex cross-end workflow (backend state machine + interactive UI with dark/light tokens and transition choreography) where fresh sessions easily miss existing UI shells.
 
 **Prompt:**
 ```text
-Use craft-feature to build the interactive batch approval drawer across API and web frontend.
+Build the interactive batch approval drawer across API and web frontend.
 ```
 
 ```mermaid
 flowchart LR
-    A["1. Calibrate<br/>AGENTS.md + 3 Contracts + sonar"] --> B["2. Lock Skeleton<br/>discuss + architect + Reuse Manifest"]
-    B --> C["3. Build & Prove L3<br/>Small units + live browser check"]
-    C --> D["4. review-gate<br/>simplify -> pr-review R1-R8 + Contracts"]
+    A["1. Trace & Route<br/>feature-guidance -> engineering.md + 3 Contracts"] --> B["2. Lock Skeleton<br/>discuss-first + architect"]
+    B --> C["3. Build & Prove L3<br/>Small units + live browser check + adjacent case"]
+    C --> D["4. review-gate<br/>pr-review R1-R8 + Contracts (max 2 rounds)"]
     D --> E["5. ship<br/>Atomic commits + explicit push gate + PR"]
     style A fill:#1e3a5f,color:#fff,stroke:#3b82f6
     style B fill:#312e81,color:#fff,stroke:#818cf8
@@ -90,8 +90,8 @@ flowchart LR
 ```
 
 **Expected Outcome:**
-- **Stage 2 locks an explicit Reuse & Acceptance Manifest** (`Reuse as-is` / `Extend at seam` / `Build new`) before implementation begins.
-- **Stage 4 (`review-gate` in authorized pre-commit mode + `pr-review`)** briefs fresh read-only reviewers with the diff, manifest, and scope-selected `PRODUCT.md` / `DESIGN.md` / `REVIEW.md` clauses, grading every applicable clause `Pass | Violated | Unverified | N/A`. Missing live browser proof stays **`Unverified`** (never passed from source reading alone).
+- **Stage 1 (`feature-guidance`)** applies only the matching sections of `engineering.md` (e.g. `principle-mental-model-first`, `DESIGN.md`, `principle-stratified-architecture`) after tracing the subsystem, and checks scope plus an adjacent case after verification.
+- **Stage 4 (`review-gate` in authorized pre-commit mode + `pr-review`)** briefs fresh read-only reviewers with ONLY the diff, changed paths, goal, and routed repo contracts (`DESIGN.md`, `REVIEW.md`), grading every applicable clause `Pass | Violated | Unverified | N/A`. Missing live browser proof stays **`Unverified`** (never passed from source reading alone).
 - **Stage 5 (`ship`)** resolves the target branch from repo rules (or default branch), organizes atomic commits, asks explicit permission before `git push`, opens a plain-language PR/MR, and watches CI.
 
 ---

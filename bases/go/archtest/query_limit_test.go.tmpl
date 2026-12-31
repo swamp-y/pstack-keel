@@ -57,11 +57,15 @@ const (
 
 func repo(db any, ctx any) {
 	_ = db
+	const localUnbounded = "SELECT id FROM items WHERE tenant_id = $1"
+	shortVarUnbounded := "SELECT id, name FROM items ORDER BY id DESC"
 	db.Query(ctx, "SELECT id FROM items WHERE tenant_id = $1")
 	db.Query("SELECT id FROM items")
 	db.QueryContext(ctx, unboundedConst, "t1")
 	db.SelectContext(ctx, nil, "WITH cte AS (SELECT id FROM other LIMIT 5) SELECT id FROM items")
 	db.Query(ctx, "SELECT id FROM items LIMIT ALL")
+	db.QueryContext(ctx, localUnbounded, "t1")
+	db.Query(ctx, shortVarUnbounded)
 	db.Query(ctx, boundedConst, "t1", 50)
 	db.Query("SELECT id FROM items LIMIT ?", 20)
 	db.Query(ctx, "SELECT id FROM items FETCH FIRST 20 ROWS ONLY")
@@ -73,8 +77,8 @@ func repo(db any, ctx any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(lines, []int{10, 11, 12, 13, 14}) {
-		t.Fatalf("expected unbounded multi-row SELECT on lines [10 11 12 13 14], got %v", lines)
+	if !slices.Equal(lines, []int{12, 13, 14, 15, 16, 17, 18}) {
+		t.Fatalf("expected unbounded multi-row SELECT on lines [12 13 14 15 16 17 18], got %v", lines)
 	}
 	problems := compareUnboundedQueryBaseline(map[string][]int{"internal/repo.go": {10}}, map[string]int{"internal/stale.go": 1})
 	if len(problems) != 2 {
@@ -170,7 +174,7 @@ func extractSQLArg(methodName string, args []ast.Expr, consts map[string]string)
 	}
 	for _, idx := range candidateIndices {
 		if idx < len(args) {
-			if sqlText, ok := evalStaticStringExpr(args[idx], consts); ok {
+			if sqlText, ok := evalStaticStringExpr(args[idx], consts, 0); ok {
 				return sqlText, true
 			}
 		}
@@ -198,7 +202,7 @@ func parseUnboundedMultiRowQueryLines(filename string, src any) ([]int, error) {
 			}
 			for i, ident := range vs.Names {
 				if i < len(vs.Values) {
-					if val, ok := evalStaticStringExpr(vs.Values[i], consts); ok {
+					if val, ok := evalStaticStringExpr(vs.Values[i], consts, 0); ok {
 						consts[ident.Name] = val
 					}
 				}
@@ -228,7 +232,10 @@ func parseUnboundedMultiRowQueryLines(filename string, src any) ([]int, error) {
 	return lines, nil
 }
 
-func evalStaticStringExpr(expr ast.Expr, consts map[string]string) (string, bool) {
+func evalStaticStringExpr(expr ast.Expr, consts map[string]string, depth int) (string, bool) {
+	if depth > 8 {
+		return "", false
+	}
 	switch e := expr.(type) {
 	case *ast.BasicLit:
 		if e.Kind != token.STRING {
@@ -237,20 +244,38 @@ func evalStaticStringExpr(expr ast.Expr, consts map[string]string) (string, bool
 		s, err := strconv.Unquote(e.Value)
 		return s, err == nil
 	case *ast.Ident:
+		if e.Obj != nil {
+			switch decl := e.Obj.Decl.(type) {
+			case *ast.ValueSpec:
+				for i, name := range decl.Names {
+					if name.Name == e.Name && i < len(decl.Values) {
+						return evalStaticStringExpr(decl.Values[i], consts, depth+1)
+					}
+				}
+			case *ast.AssignStmt:
+				if decl.Tok == token.DEFINE {
+					for i, lhs := range decl.Lhs {
+						if id, ok := lhs.(*ast.Ident); ok && id.Name == e.Name && i < len(decl.Rhs) {
+							return evalStaticStringExpr(decl.Rhs[i], consts, depth+1)
+						}
+					}
+				}
+			}
+		}
 		s, ok := consts[e.Name]
 		return s, ok
 	case *ast.BinaryExpr:
 		if e.Op != token.ADD {
 			return "", false
 		}
-		left, lok := evalStaticStringExpr(e.X, consts)
-		right, rok := evalStaticStringExpr(e.Y, consts)
+		left, lok := evalStaticStringExpr(e.X, consts, depth+1)
+		right, rok := evalStaticStringExpr(e.Y, consts, depth+1)
 		if !lok || !rok {
 			return "", false
 		}
 		return left + right, true
 	case *ast.ParenExpr:
-		return evalStaticStringExpr(e.X, consts)
+		return evalStaticStringExpr(e.X, consts, depth+1)
 	default:
 		return "", false
 	}

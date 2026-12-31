@@ -1,6 +1,7 @@
 ---
 name: transplant
-description: "Clean-room cross-repository feature porting and debt-repayment orchestrator: extracts a structure-free behavior dossier from a donor repo (KEEP/ADAPT/DROP triage), enforces a context-isolated Clean-Room Firewall, re-implements natively on the host Service Chassis, and verifies parity with zero ratchet growth. Use for /transplant, 净室迁移, 跨仓迁移, 还债迁移, 重构迁移, 'port feature X from repo A to repo B', or 're-implement legacy module cleanly on the new base'."
+disable-model-invocation: true
+description: "Manual ONLY (/transplant). Port behavior across repositories with a behavior-only dossier, isolated implementation, parity cases and no added legacy debt."
 ---
 
 # Transplant (Clean-Room Porting & Debt Repayment)
@@ -21,7 +22,7 @@ Transplant breaks copy-gravity structurally with a **Two-Room Clean-Room Pipelin
 
 Dispatch a read-only probe against `<source-repo>` (prefer the current runtime's fast/lightweight read-only explore tier for wide file/co-change sweeps, keeping Chesterton's Fence triage and synthesis on the primary model):
 
-1. Run `sonar` (if installed, else equivalent co-change, lifecycle, sibling, and git history archaeology) on the source feature/module.
+1. Trace the source feature through its lifecycle, sibling features, co-changes and Git history.
 2. Fill [templates/clean-room-dossier.md](templates/clean-room-dossier.md) into `<target-repo>`'s working plan folder (e.g. `docs/plans/YYYY-MM-DD-transplant-<feature>.md`; delete once landed per host repo rules). **Never include donor internal struct layouts, helper signatures, or copy-pasted implementation code.** Include:
    - **Observable capabilities & full lifecycle state machine:** actors, entry triggers, happy/error/timeout/cancel/reconnect states, external outputs.
    - **Chesterton's Fence ledger (`[KEEP]` / `[ADAPT]` / `[DROP]`):**
@@ -35,7 +36,7 @@ Dispatch a read-only probe against `<source-repo>` (prefer the current runtime's
 
 ### Operator Confirmation Gate (Hard Stop)
 
-Present the Clean-Room Dossier summary—highlighting `[KEEP]` / `[ADAPT]` / `[DROP]` calls and open product forks (using `discuss` if installed)—and wait for explicit confirmation before entering Room 2.
+Present the Clean-Room Dossier summary—highlighting `[KEEP]` / `[ADAPT]` / `[DROP]` calls and open product forks—and wait for explicit confirmation before entering Room 2.
 
 ### Room 2: Host Native Re-Implementation (fresh context in `<target-repo>`)
 
@@ -51,7 +52,7 @@ Start a **fresh subagent or isolated implementation pass** that reads **zero fil
    - Outbound HTTP/AI/storage adapters, timeouts, bulkheads & perimeter ACL
    - Context-propagated observability, redaction & panic-safe concurrency
    - Shared UI primitives, design tokens, API/SSE clients & formatters
-3. **Native design & implementation (type-skeleton first):** Sketch native domain types, state machines, and small consumer-side interfaces (1–3 methods) first (`architect`, `codebase-design`, `domain-modeling`, or `arena` if installed) and confirm conceptual layering before writing bodies: push pure invariants into zero-I/O domain types instead of anemic `service/` scripts, keep transport/storage details out of business orchestration, keep shared runtime/wiring free of business policy, and use Expand-and-Contract for any persisted or public contract. Implement strictly on `<target-repo>`'s Golden Path without recreating any `[DROP]` pattern.
+3. **Native design & implementation (type-skeleton first):** Sketch native domain types, state machines, and small consumer-side interfaces (1–3 methods) first and confirm conceptual layering before writing bodies: push pure invariants into zero-I/O domain types instead of anemic `service/` scripts, keep transport/storage details out of business orchestration, keep shared runtime/wiring free of business policy, and use Expand-and-Contract for any persisted or public contract. Implement strictly on `<target-repo>`'s Golden Path without recreating any `[DROP]` pattern.
 4. **Objective verification (prove live behavioral parity + zero rot):**
    - Write real producer-to-consumer behavioral/integration tests covering every `[KEEP]` and `[ADAPT]` golden case (plus a corpus diff script for parsers/calculators), enforcing zero silent fallback for unknown enum values.
    - Run `<target-repo>`'s affected lint, typecheck, unit, boundary, and AST contract checks; confirm exit code `0`.
@@ -59,16 +60,5 @@ Start a **fresh subagent or isolated implementation pass** that reads **zero fil
    - Verify every `[DROP]` item from the dossier is absent from the target diff.
 5. **Review, ratchet & deliver:**
    - Run `pr-review` (if installed) against the diff and the Clean-Room Dossier.
-   - If review reveals a recurring rot class that `<target-repo>`'s gates did not catch automatically, add a mechanical guard (`keel` / `correct` if installed) so the next transplanted module gets even cleaner for free.
-   - Deliver via `ship` (if installed) and delete the temporary dossier plan file per host repo rules.
-
-## Optional helpers
-
-Use these if installed in the current environment; skip silently otherwise.
-
-- `sonar`: Room 1 underwater impact, co-change, and history archaeology on `<source-repo>`.
-- `discuss`: settle `[KEEP]`/`[ADAPT]`/`[DROP]` and product forks before Room 2.
-- `architect` / `arena` / `codebase-design` / `domain-modeling`: native interface, domain-boundary, and deep-module sketching in Room 2.
-- `principle-stratified-architecture` / `principle-service-architecture` / `principle-ratchet-and-repay`: conceptual-layering, Service Chassis, Expand-and-Contract, and bounded-refactoring discipline during Room 2 implementation.
-- `pr-review` / `keel` / `ship`: independent review, mechanical guard promotion, and clean MR delivery.
-- `principle-decision-briefing` / `unslop`: present the Room 1 Clean-Room Dossier approval gate concisely around `[KEEP]`/`[ADAPT]`/`[DROP]` forks.
+   - If review reveals a recurring rot class that `<target-repo>`'s gates did not catch automatically, add a mechanical guard so the next transplanted module gets even cleaner for free.
+   - Report parity evidence and remaining gaps. Follow host delivery rules within the authorized scope. Retain the dossier until acceptance.

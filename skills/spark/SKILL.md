@@ -1,6 +1,7 @@
 ---
 name: spark
-description: "Deliver high-leverage product finishing touches or breakthrough architectural/decision pivots grounded in active context: uncovers unused state already in hand, upstream problem dissolution, timing/actor inversions, and proven cross-domain mechanisms without bolt-on bloat. Use for /spark, 灵光, 小巧思, 点睛之笔, 破局建议, 头脑风暴, or when an ordinary plan or stuck trade-off needs a sharp high-leverage move."
+disable-model-invocation: true
+description: "Manual ONLY (/spark). Find a small interaction improvement or a decision-changing design move using existing state, then give the cheapest way to disprove it."
 ---
 
 # Spark
@@ -23,7 +24,3 @@ Work **read-only** and stop at the proposal unless asked to build.
 | What the default plan builds or forces the user/caller to do | Concrete structural shift, interaction, or contract inversion | Which existing asset or proven mechanism makes it high-leverage, what it trades away, and the smallest test/check that could prove it wrong |
 
 Label untested assumptions clearly.
-
-## Optional helpers
-
-Use if installed; skip silently otherwise: `principle-decision-briefing`, `lighthouse` (to sanity-check ambitious pivots), `teardown` (when deep external source mining is needed), `unslop`.

@@ -4,7 +4,7 @@ This page is for people. The agent does not need it to run spark.
 
 ## Frame-flip search
 
-A short skill can still hide a search. Matt Pocock's grilling skill walks a decision tree breadth first. Spark has the same three parts.
+A short skill can still hide a search. Matt Pocock's questioning technique walks a decision tree breadth first. Spark has the same three parts.
 
 | Part | Spark |
 | --- | --- |

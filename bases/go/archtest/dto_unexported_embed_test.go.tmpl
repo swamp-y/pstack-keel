@@ -24,6 +24,9 @@ import (
 // Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
 var legacyUnexportedDTOEmbedBaseline = map[string]int{}
 
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyWireTagOptionBaseline = map[string]int{}
+
 var wireStructTagKeys = []string{"json", "query", "path", "header", "form", "doc"}
 
 func TestWireDTOsDoNotEmbedUnexportedStructs(t *testing.T) {
@@ -290,6 +293,160 @@ func compareUnexportedDTOEmbedBaseline(actual map[string][]int, baseline map[str
 	for rel, want := range baseline {
 		if got := len(actual[rel]); got < want {
 			problems = append(problems, fmt.Sprintf("stale unexported-dto-embed baseline for %s: reduced from %d to %d (update baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+// TestWireHeaderPathQueryTagsHaveNoOptions enforces D3-CONTRACT wire tag hygiene:
+// reflection routers (Huma, Gin, Echo) treat `header:` and `path:` tag values literally—writing
+// `header:"ETag,omitempty"` silently emits or reads the literal header name "ETag,omitempty"
+// instead of "ETag". On `query:` tags, only `,explode` is a valid option on repeated arrays.
+func TestWireHeaderPathQueryTagsHaveNoOptions(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanWireHeaderPathQueryTagViolations(root)
+	if err != nil {
+		t.Fatalf("scan wire header/path/query struct tags: %v", err)
+	}
+	problems := compareWireTagOptionBaseline(actual, legacyWireTagOptionBaseline)
+	if len(problems) > 0 {
+		t.Fatalf("D3-CONTRACT invalid wire struct tag options (remove options such as ,omitempty from header/path/query tags; header/path tags are literal wire names and only query:,explode is valid):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestWireHeaderPathQueryTagsHaveNoOptionsDetectsPlantedViolation(t *testing.T) {
+	const src = `package sample
+
+type BadWireTags struct {
+	ETag     string   ` + "`header:\"ETag,omitempty\"`" + `
+	ID       string   ` + "`path:\"id,omitempty\"`" + `
+	TenantID string   ` + "`query:\"tenant_id,omitempty\"`" + `
+	BadSpace string   ` + "`header:\"X-Test Name\"`" + `
+	Topics   []string ` + "`query:\"topic,explode\"`" + `
+	OKHeader string   ` + "`header:\"ETag\"`" + `
+	OKPath   string   ` + "`path:\"id\"`" + `
+	OKQuery  string   ` + "`query:\"tenant_id\"`" + `
+}
+`
+	lines := parseWireHeaderPathQueryTagLines(map[string]string{"sample.go": src})["sample.go"]
+	if !slices.Equal(lines, []int{4, 5, 6, 7}) {
+		t.Fatalf("expected wire tag option violations on lines [4 5 6 7], got %v", lines)
+	}
+	problems := compareWireTagOptionBaseline(map[string][]int{"internal/http/routes.go": {4}}, map[string]int{"internal/http/stale.go": 1})
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func scanWireHeaderPathQueryTagViolations(moduleRoot string) (map[string][]int, error) {
+	hits := map[string][]int{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(moduleRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" || name == "node_modules" || name == "testdata" || name == "generated" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		rel := path
+		if r, err := filepath.Rel(moduleRoot, path); err == nil {
+			rel = filepath.ToSlash(r)
+		}
+		lines := collectWireTagOptionLines(fset, f)
+		if len(lines) > 0 {
+			hits[rel] = lines
+		}
+		return nil
+	})
+	return hits, err
+}
+
+func parseWireHeaderPathQueryTagLines(memFiles map[string]string) map[string][]int {
+	fset := token.NewFileSet()
+	hits := map[string][]int{}
+	names := make([]string, 0, len(memFiles))
+	for k := range memFiles {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		f, err := parser.ParseFile(fset, name, memFiles[name], 0)
+		if err != nil {
+			panic(err)
+		}
+		if lines := collectWireTagOptionLines(fset, f); len(lines) > 0 {
+			hits[name] = lines
+		}
+	}
+	return hits
+}
+
+func collectWireTagOptionLines(fset *token.FileSet, file *ast.File) []int {
+	var lines []int
+	ast.Inspect(file, func(n ast.Node) bool {
+		st, ok := n.(*ast.StructType)
+		if !ok || st.Fields == nil {
+			return true
+		}
+		for _, field := range st.Fields.List {
+			if field.Tag == nil {
+				continue
+			}
+			raw, err := strconv.Unquote(field.Tag.Value)
+			if err != nil {
+				continue
+			}
+			tag := reflect.StructTag(raw)
+			for _, key := range []string{"header", "path", "query"} {
+				val, exists := tag.Lookup(key)
+				if !exists {
+					continue
+				}
+				if strings.ContainsAny(val, " \t\r\n") {
+					lines = append(lines, fset.Position(field.Pos()).Line)
+					break
+				}
+				if !strings.Contains(val, ",") {
+					continue
+				}
+				if key == "query" {
+					parts := strings.Split(val, ",")
+					if len(parts) == 2 && parts[0] != "" && parts[1] == "explode" {
+						continue
+					}
+				}
+				lines = append(lines, fset.Position(field.Pos()).Line)
+				break
+			}
+		}
+		return true
+	})
+	return lines
+}
+
+func compareWireTagOptionBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d invalid header/path/query tag option(s) (allowed %d, lines=%v)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale wire-tag-option baseline for %s: reduced from %d to %d (update baseline)", rel, want, got))
 		}
 	}
 	slices.Sort(problems)

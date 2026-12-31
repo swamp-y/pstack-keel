@@ -1,6 +1,7 @@
 ---
 name: debrief
-description: "Turn the current conversation or a named topic into a systematic, beginner-friendly lesson grounded in verified standards—explaining the core mechanism downward, system context one layer upward, and neighboring concepts laterally, ending with claims ready to curate. Use for /debrief, 复盘这次会话里的架构问题、代码异味和治理方法, 系统讲讲, 深挖一下, or requests to learn a specific concept or standard systematically. Skip routine status summaries and isolated fixes."
+disable-model-invocation: true
+description: "Manual ONLY (/debrief). Turn a session or concept into a systematic lesson grounded in verified primary standards: core mechanism downward, system context upward, neighboring concepts laterally."
 ---
 
 # Debrief

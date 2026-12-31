@@ -20,3 +20,7 @@ test-arch: ## Run L2 stdlib AST architecture fitness functions (with planted-vio
 
 gate: lint test-arch ## Local & CI pre-merge gate
 	go test -race -count=1 ./...
+
+# When excluding packages (for example archtest) from `go test`, never inline `$$(go list ... | grep -v ...)`
+# directly into `go test`—a subshell failure or empty list silently fails open. Capture and assert non-empty first:
+#   all_pkgs=$$(go list ./...) && pkgs=$$(printf '%s\n' "$$all_pkgs" | grep -v '/archtest' || true) && test -n "$$pkgs" && go test -race -count=1 $$pkgs
