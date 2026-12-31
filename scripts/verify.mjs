@@ -26,7 +26,7 @@ const genericHomeAndSecretPatterns = [
 
 const contentOnlyPatterns = [
   { label: 'personal dotfiles path', re: /~\/\.agents|~\/\.claude|~\/\.gemini/ },
-  { label: 'personal my-* skill reference', re: /\bmy-(?:curate|retro|routine|save-chat|goals|watch|dream|evolve)\b/i },
+  { label: 'personal my-* skill reference', re: /\bmy-(?:curate|retro|routine|save-chat|broadcast|goals|watch|dream|evolve)\b/i },
 ];
 
 const extraForbiddenPatterns = [];
@@ -143,12 +143,16 @@ const allRepoFiles = walkFiles(repoRoot);
 for (const file of allRepoFiles) {
   const rel = path.relative(repoRoot, file).replace(/\\/g, '/');
   if (/\.(?:png|jpe?g|webp|gif|ico|pdf|zip)$/i.test(rel)) continue;
-  const inPortableContent = rel.startsWith('skills/') || rel.startsWith('playbooks/') || rel.startsWith('bases/');
+  const inPortableContent =
+    rel === 'engineering.md' ||
+    rel.startsWith('skills/') ||
+    rel.startsWith('playbooks/') ||
+    rel.startsWith('bases/');
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   lines.forEach((line, idx) => {
-    // Allow explicit regex pattern definitions only in verify.mjs and repo-hygiene's detection command examples.
+    // Allow explicit regex pattern definitions only in verify.mjs and keel's detection command examples.
     if (
-      (rel === 'skills/repo-hygiene/SKILL.md' && line.includes('git grep') && line.includes('/Users/|/home/')) ||
+      (rel === 'skills/keel/SKILL.md' && line.includes('git grep') && line.includes('/Users/|/home/')) ||
       (rel === 'scripts/verify.mjs' && line.includes('re:'))
     ) {
       return;
@@ -166,7 +170,7 @@ for (const file of allRepoFiles) {
 
 // 3. Relative Markdown link check + explicit script path verification across all docs, skills & playbooks.
 const docFiles = [
-  ...['README.md', 'README.zh-CN.md', 'SECURITY.md', 'ACKNOWLEDGMENTS.md']
+  ...['README.md', 'README.zh-CN.md', 'SECURITY.md', 'ACKNOWLEDGMENTS.md', 'engineering.md']
     .map((f) => path.join(repoRoot, f))
     .filter((f) => fs.existsSync(f)),
   ...walkFiles(path.join(repoRoot, 'docs')).filter((f) => f.endsWith('.md')),
@@ -227,14 +231,15 @@ try {
   fs.mkdirSync(path.join(tmpHome, '.codex'), { recursive: true });
   fs.mkdirSync(path.join(tmpHome, '.gemini', 'config'), { recursive: true });
 
-  // Plant a foreign symlink named "ship" and a foreign real directory named "stack"
+  // Plant a foreign symlink named "ship", a foreign real directory named "teardown", and a foreign engineering.md
   const foreignShipSrc = path.join(foreignDir, 'my-other-ship');
   fs.mkdirSync(foreignShipSrc, { recursive: true });
   fs.writeFileSync(path.join(foreignShipSrc, 'SKILL.md'), 'foreign ship\n');
   fs.mkdirSync(path.join(tmpHome, '.agents', 'skills'), { recursive: true });
   fs.symlinkSync(foreignShipSrc, path.join(tmpHome, '.agents', 'skills', 'ship'));
-  fs.mkdirSync(path.join(tmpHome, '.agents', 'skills', 'stack'), { recursive: true });
-  fs.writeFileSync(path.join(tmpHome, '.agents', 'skills', 'stack', 'SKILL.md'), 'custom local stack\n');
+  fs.mkdirSync(path.join(tmpHome, '.agents', 'skills', 'teardown'), { recursive: true });
+  fs.writeFileSync(path.join(tmpHome, '.agents', 'skills', 'teardown', 'SKILL.md'), 'custom local teardown\n');
+  fs.writeFileSync(path.join(tmpHome, '.agents', 'engineering.md'), 'custom local engineering\n');
 
   // Dry-run must report conflicts without mutating disk
   const dryOut = execFileSync(
@@ -242,25 +247,31 @@ try {
     [path.join(scriptsDir, 'install.mjs'), '--target', 'all', '--dry-run', '--home', tmpHome],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
   );
-  if (!/conflicts=2/.test(dryOut)) {
+  if (!/conflicts=3/.test(dryOut)) {
     throw new Error(`Dry-run failed to detect planted conflicts: ${dryOut}`);
   }
 
-  // Real --target all install must preserve foreign ship symlink and foreign stack directory
+  // Real --target all install must preserve foreign ship symlink, foreign teardown directory, and foreign engineering.md
   execFileSync(process.execPath, [path.join(scriptsDir, 'install.mjs'), '--target', 'all', '--home', tmpHome], {
     stdio: 'pipe',
   });
   if (fs.readFileSync(path.join(tmpHome, '.agents', 'skills', 'ship', 'SKILL.md'), 'utf8') !== 'foreign ship\n') {
     throw new Error('Installer overwrote a foreign symlink without --force');
   }
-  if (fs.readFileSync(path.join(tmpHome, '.agents', 'skills', 'stack', 'SKILL.md'), 'utf8') !== 'custom local stack\n') {
+  if (fs.readFileSync(path.join(tmpHome, '.agents', 'skills', 'teardown', 'SKILL.md'), 'utf8') !== 'custom local teardown\n') {
     throw new Error('Installer overwrote a foreign real directory without --force');
+  }
+  if (fs.readFileSync(path.join(tmpHome, '.agents', 'engineering.md'), 'utf8') !== 'custom local engineering\n') {
+    throw new Error('Installer overwrote a foreign engineering.md without --force');
   }
   for (const checkPath of [
     path.join(tmpHome, '.agents', 'skills', 'keel', 'SKILL.md'),
     path.join(tmpHome, '.claude', 'skills', 'pr-review', 'SKILL.md'),
     path.join(tmpHome, '.gemini', 'config', 'skills', 'lighthouse', 'SKILL.md'),
-    path.join(tmpHome, '.agents', 'playbooks', 'craft-feature.md'),
+    path.join(tmpHome, '.agents', 'playbooks', 'feature-guidance.md'),
+    path.join(tmpHome, '.agents', 'scripts', 'doc-refs.mjs'),
+    path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'),
+    path.join(tmpHome, '.gemini', 'config', 'scripts', 'doc-refs.mjs'),
   ]) {
     if (!fs.existsSync(checkPath)) {
       throw new Error(`Installer smoke test missing expected path: ${checkPath}`);
@@ -275,12 +286,15 @@ try {
     stdio: 'pipe',
   });
   const codexSonar = path.join(tmpHome, '.codex', 'skills', 'sonar', 'SKILL.md');
-  const codexDiscussDir = path.join(tmpHome, '.codex', 'skills', 'discuss');
+  const codexCurateDir = path.join(tmpHome, '.codex', 'skills', 'curate');
   if (!fs.existsSync(codexSonar)) {
     throw new Error('Explicit --target codex --copy failed to install sonar');
   }
+  if (!fs.existsSync(path.join(tmpHome, '.codex', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Explicit --target codex --copy failed to install sibling scripts/doc-refs.mjs');
+  }
   fs.appendFileSync(codexSonar, '\n<!-- user edit -->\n');
-  fs.symlinkSync(foreignShipSrc, path.join(codexDiscussDir, 'custom-user-link'));
+  fs.symlinkSync(foreignShipSrc, path.join(codexCurateDir, 'custom-user-link'));
 
   const uninstallDryOut = execFileSync(
     process.execPath,
@@ -298,14 +312,17 @@ try {
   if (!fs.existsSync(codexSonar)) {
     throw new Error('Uninstaller deleted a user-modified copied skill without --force');
   }
-  if (!fs.lstatSync(path.join(codexDiscussDir, 'custom-user-link')).isSymbolicLink()) {
+  if (!fs.lstatSync(path.join(codexCurateDir, 'custom-user-link')).isSymbolicLink()) {
     throw new Error('Uninstaller deleted a user-added symlink inside a copied skill without --force');
   }
   if (fs.existsSync(path.join(tmpHome, '.codex', 'skills', 'keel'))) {
     throw new Error('Uninstaller failed to remove unmodified managed copy');
   }
+  if (fs.existsSync(path.join(tmpHome, '.codex', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Uninstaller failed to remove unmodified codex scripts/doc-refs.mjs copy');
+  }
 
-  // Uninstall --target all must remove pstack-keel links while keeping foreign ship & stack intact
+  // Uninstall --target all must remove pstack-keel links while keeping foreign ship, teardown, and engineering.md intact
   execFileSync(
     process.execPath,
     [path.join(scriptsDir, 'install.mjs'), '--target', 'all', '--uninstall', '--home', tmpHome],
@@ -314,11 +331,46 @@ try {
   if (fs.existsSync(path.join(tmpHome, '.agents', 'skills', 'keel'))) {
     throw new Error('Uninstaller left keel skill behind');
   }
+  if (fs.existsSync(path.join(tmpHome, '.agents', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Uninstaller left doc-refs.mjs behind');
+  }
+  if (fs.existsSync(path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Uninstaller left claude scripts/doc-refs.mjs behind');
+  }
+  if (fs.existsSync(path.join(tmpHome, '.gemini', 'config', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Uninstaller left antigravity scripts/doc-refs.mjs behind');
+  }
   if (!fs.existsSync(path.join(tmpHome, '.agents', 'skills', 'ship', 'SKILL.md'))) {
     throw new Error('Uninstaller deleted foreign ship symlink');
   }
-  if (!fs.existsSync(path.join(tmpHome, '.agents', 'skills', 'stack', 'SKILL.md'))) {
-    throw new Error('Uninstaller deleted foreign stack directory');
+  if (!fs.existsSync(path.join(tmpHome, '.agents', 'skills', 'teardown', 'SKILL.md'))) {
+    throw new Error('Uninstaller deleted foreign teardown directory');
+  }
+  if (!fs.existsSync(path.join(tmpHome, '.agents', 'engineering.md'))) {
+    throw new Error('Uninstaller deleted foreign engineering.md');
+  }
+
+  // Clean single-harness --target claude install must install playbooks' ../engineering.md & claude's ../../scripts/doc-refs.mjs
+  fs.rmSync(path.join(tmpHome, '.agents', 'engineering.md'), { force: true });
+  execFileSync(process.execPath, [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--home', tmpHome], {
+    stdio: 'pipe',
+  });
+  if (!fs.existsSync(path.join(tmpHome, '.agents', 'engineering.md'))) {
+    throw new Error('Single-harness --target claude install failed to install ../engineering.md alongside playbooks');
+  }
+  if (!fs.existsSync(path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Single-harness --target claude install failed to install ../../scripts/doc-refs.mjs');
+  }
+  execFileSync(
+    process.execPath,
+    [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--uninstall', '--home', tmpHome],
+    { stdio: 'pipe' }
+  );
+  if (fs.existsSync(path.join(tmpHome, '.agents', 'engineering.md'))) {
+    throw new Error('Clean --target claude uninstall left engineering.md behind');
+  }
+  if (fs.existsSync(path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'))) {
+    throw new Error('Clean --target claude uninstall left claude scripts/doc-refs.mjs behind');
   }
 } finally {
   fs.rmSync(tmpHome, { recursive: true, force: true });

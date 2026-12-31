@@ -1,0 +1,301 @@
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Template: D1-LAYER / D3-CONTRACT / D5-SEC HTTP DTO Domain-Struct Isolation Guard (stdlib only).
+// Exposing internal `domain.*` structs directly inside HTTP wire request/response DTOs couples
+// public API / OpenAPI contracts to domain refactoring and risks leaking internal fields (costs,
+// audit internals, flags) over the wire. HTTP transport packages must define dedicated DTOs and
+// map explicitly from domain types.
+
+// TODO: adjust directory path suffixes if your HTTP transport packages live elsewhere.
+var httpTransportDirSuffixes = []string{"/http", "/handler", "/handlers", "/transport/http"}
+
+// TODO: adjust if your domain packages use a different final path segment.
+const domainImportSegment = "domain"
+
+// Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
+var legacyHTTPDomainDTOBaseline = map[string]int{}
+
+var httpDTOWireTagKeys = []string{"json", "query", "path", "header", "form"}
+
+func TestHTTPDTOsDoNotExposeDomainStructs(t *testing.T) {
+	root := filepath.Clean(moduleRootRel)
+	actual, err := scanHTTPDomainDTOViolations(root)
+	if err != nil {
+		t.Fatalf("scan HTTP DTO domain struct exposure: %v", err)
+	}
+	problems := compareHTTPDomainDTOBaseline(actual, legacyHTTPDomainDTOBaseline)
+	if len(problems) > 0 {
+		t.Fatalf("D1-LAYER/D3-CONTRACT HTTP transport DTO exposes domain.* struct (define a dedicated transport DTO in the HTTP package and map explicitly from domain types):\n- %s", strings.Join(problems, "\n- "))
+	}
+}
+
+func TestHTTPDTOsDoNotExposeDomainStructsDetectsPlantedViolation(t *testing.T) {
+	const src = `package samplehttp
+
+import (
+	"example.com/sample/internal/orders/domain"
+	domalias "example.com/sample/internal/billing/domain"
+)
+
+type Page[T any] struct {
+	Items []T ` + "`json:\"items\"`" + `
+}
+
+type orderDTO struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+
+type BadPointerResp struct {
+	Order *domain.Order ` + "`json:\"order\"`" + `
+}
+
+type BadSliceResp struct {
+	Items []domain.OrderItem ` + "`json:\"items\"`" + `
+}
+
+type BadBodyResp struct {
+	Body domain.Order
+}
+
+type BadGenericPageResp struct {
+	Body Page[domain.Order]
+}
+
+type BadEmbeddedResp struct {
+	domain.Order
+}
+
+type BadAliasedNestedResp struct {
+	Body struct {
+		Ledger domalias.LedgerEntry ` + "`json:\"ledger\"`" + `
+	}
+}
+
+type GoodResp struct {
+	Body struct {
+		Order *orderDTO ` + "`json:\"order\"`" + `
+	}
+}
+
+type nonWireHandler struct {
+	defaultOrder domain.Order
+}
+`
+	lines := parseHTTPDomainDTOLines(map[string]string{"internal/orders/http/routes.go": src})["internal/orders/http/routes.go"]
+	if !slices.Equal(lines, []int{17, 21, 25, 29, 33, 38}) {
+		t.Fatalf("expected HTTP domain DTO violations on lines [17 21 25 29 33 38], got %v", lines)
+	}
+	problems := compareHTTPDomainDTOBaseline(map[string][]int{"internal/orders/http/routes.go": {17}}, map[string]int{"internal/orders/http/stale.go": 1})
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}
+
+func isHTTPTransportDir(relDir string) bool {
+	slashed := "/" + strings.Trim(filepath.ToSlash(relDir), "/")
+	for _, suffix := range httpTransportDirSuffixes {
+		if strings.HasSuffix(slashed, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func scanHTTPDomainDTOViolations(moduleRoot string) (map[string][]int, error) {
+	hits := map[string][]int{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(moduleRoot, func(filePath string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" || name == "node_modules" || name == "testdata" || name == "generated" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(filePath, ".go") || strings.HasSuffix(filePath, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(moduleRoot, filePath)
+		if err != nil {
+			rel = filePath
+		}
+		rel = filepath.ToSlash(rel)
+		if !isHTTPTransportDir(filepath.Dir(rel)) {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, filePath, nil, 0)
+		if err != nil {
+			return err
+		}
+		if lines := collectHTTPDomainDTOLines(fset, f); len(lines) > 0 {
+			hits[rel] = lines
+		}
+		return nil
+	})
+	return hits, err
+}
+
+func parseHTTPDomainDTOLines(memFiles map[string]string) map[string][]int {
+	fset := token.NewFileSet()
+	hits := map[string][]int{}
+	names := make([]string, 0, len(memFiles))
+	for k := range memFiles {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		f, err := parser.ParseFile(fset, name, memFiles[name], 0)
+		if err != nil {
+			panic(err)
+		}
+		if lines := collectHTTPDomainDTOLines(fset, f); len(lines) > 0 {
+			hits[name] = lines
+		}
+	}
+	return hits
+}
+
+func domainImportAliases(file *ast.File) map[string]bool {
+	aliases := map[string]bool{domainImportSegment: true}
+	for _, imp := range file.Imports {
+		importPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if path.Base(importPath) != domainImportSegment {
+			continue
+		}
+		if imp.Name != nil && imp.Name.Name != "" && imp.Name.Name != "_" && imp.Name.Name != "." {
+			aliases[imp.Name.Name] = true
+		} else {
+			aliases[domainImportSegment] = true
+		}
+	}
+	return aliases
+}
+
+func fieldHasWireTag(tagLit *ast.BasicLit) bool {
+	if tagLit == nil {
+		return false
+	}
+	raw, err := strconv.Unquote(tagLit.Value)
+	if err != nil {
+		return false
+	}
+	tag := reflect.StructTag(raw)
+	for _, key := range httpDTOWireTagKeys {
+		if _, ok := tag.Lookup(key); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func findDomainSelectorIdent(expr ast.Expr, aliases map[string]bool) string {
+	switch e := expr.(type) {
+	case *ast.SelectorExpr:
+		if id, ok := e.X.(*ast.Ident); ok && aliases[id.Name] {
+			return id.Name + "." + e.Sel.Name
+		}
+	case *ast.StarExpr:
+		return findDomainSelectorIdent(e.X, aliases)
+	case *ast.ArrayType:
+		return findDomainSelectorIdent(e.Elt, aliases)
+	case *ast.IndexExpr:
+		if inner := findDomainSelectorIdent(e.Index, aliases); inner != "" {
+			return inner
+		}
+		return findDomainSelectorIdent(e.X, aliases)
+	case *ast.IndexListExpr:
+		for _, idx := range e.Indices {
+			if inner := findDomainSelectorIdent(idx, aliases); inner != "" {
+				return inner
+			}
+		}
+		return findDomainSelectorIdent(e.X, aliases)
+	case *ast.MapType:
+		if v := findDomainSelectorIdent(e.Value, aliases); v != "" {
+			return v
+		}
+		return findDomainSelectorIdent(e.Key, aliases)
+	}
+	return ""
+}
+
+func collectHTTPDomainDTOLines(fset *token.FileSet, file *ast.File) []int {
+	aliases := domainImportAliases(file)
+	var lines []int
+	var walkStruct func(st *ast.StructType)
+	walkStruct = func(st *ast.StructType) {
+		if st == nil || st.Fields == nil {
+			return
+		}
+		for _, f := range st.Fields.List {
+			if nested, ok := f.Type.(*ast.StructType); ok {
+				walkStruct(nested)
+				continue
+			}
+			isWire := fieldHasWireTag(f.Tag)
+			isBody := len(f.Names) > 0 && f.Names[0].Name == "Body"
+			isEmbedded := len(f.Names) == 0
+			if !isWire && !isBody && !isEmbedded {
+				continue
+			}
+			if findDomainSelectorIdent(f.Type, aliases) != "" {
+				lines = append(lines, fset.Position(f.Pos()).Line)
+			}
+		}
+	}
+
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if st, ok := ts.Type.(*ast.StructType); ok {
+				walkStruct(st)
+			}
+		}
+	}
+	return lines
+}
+
+func compareHTTPDomainDTOBaseline(actual map[string][]int, baseline map[string]int) []string {
+	var problems []string
+	for rel, lines := range actual {
+		want := baseline[rel]
+		if len(lines) > want {
+			problems = append(problems, fmt.Sprintf("%s: %d HTTP DTO field(s) exposing domain.* structs (allowed %d, lines=%v)", rel, len(lines), want, lines))
+		}
+	}
+	for rel, want := range baseline {
+		if got := len(actual[rel]); got < want {
+			problems = append(problems, fmt.Sprintf("stale http-domain-dto baseline for %s: reduced from %d to %d (update baseline)", rel, want, got))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}

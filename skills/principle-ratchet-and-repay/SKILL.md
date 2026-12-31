@@ -1,6 +1,6 @@
 ---
 name: principle-ratchet-and-repay
-description: "Apply when touching legacy, non-standard, or anti-pattern code during feature or fix work. Prevent new rot with a shrink-only ratchet, repay small local debt only inside active hotspots you already touch, separate preparatory refactoring commits from behavior changes, and escalate wide debt instead of bloating a PR."
+description: "Legacy/anti-pattern code: zero ratchet on new, shrink-only on legacy, bounded local debt repayment in hotspots, separate prep refactors."
 user-invocable: false
 ---
 
@@ -13,4 +13,4 @@ Make code quality move in one direction: stop new rot unconditionally, and pay d
 - **Separate preparatory refactoring from behavior:** When an old design blocks a clean change, clean the seam first in its own atomic commit (`refactor(...)`), then land the feature or fix (`feat(...)`/`fix(...)`) on top. Never bury unrelated cleanup inside a bugfix diff.
 - **Refactor toward conceptual depth, not mechanical splitting:** Repaying debt means clarifying concepts and deepening modules—moving pure invariants into zero-I/O domain types, isolating transport/storage behind explicit adapters, and keeping shared mechanism packages free of business policy. Never "fix" an oversized file or import lint by chopping it into shallow pass-through wrappers or re-declaring pseudo-protocol structs inside business services.
 - **Cap blast radius; escalate wide debt:** If cleaning a legacy pitfall crosses module boundaries, touches more than a few unrelated files, or alters shared primitives/contracts, do not silently expand the PR—keep the current change clean, name the debt explicitly, and propose a dedicated follow-up or a mechanical guard (`keel` / lint / test) to ratchet it down.
-- **Optional helpers:** Pair with `principle-stratified-architecture`, `principle-service-architecture`, or `codebase-design` when installed in the current environment to verify that a refactor improves conceptual layering rather than moving complexity around.
+- **Optional helpers:** Pair with `principle-stratified-architecture`, `principle-service-architecture`, or `principle-mental-model-first` when installed in the current environment to verify that a refactor improves conceptual layering rather than moving complexity around.

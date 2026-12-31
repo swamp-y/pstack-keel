@@ -10,8 +10,8 @@
 flowchart TB
     subgraph Outer["pstack-keel — Pre-Change, Governance, Review & Release"]
         direction LR
-        P1["Pre-Change Radar<br/>sonar · lighthouse · teardown · spark · discuss"]
-        P2["Repo Governance<br/>keel · doc-maintain · repo-hygiene · bases/go"]
+        P1["Pre-Change Radar<br/>sonar · lighthouse · teardown · spark · discuss-first"]
+        P2["Repo Governance<br/>keel · curate · doc-refs · bases/go"]
         P3["Multi-Lens Review & Release<br/>pr-review R1-R8 · review-gate · airlock · ship"]
     end
     subgraph Inner["pstack / pstack-claude — Inner-Loop Coding Discipline"]
@@ -28,9 +28,9 @@ flowchart TB
 
 | Responsibility | Handled By `pstack` / `pstack-claude` | Handled By `pstack-keel` |
 | --- | --- | --- |
-| Core coding loop & prototyping | `poteto-mode`, `architect`, `arena`, `tdd`, `deslop`, `unslop` | `craft-feature` wraps high-bar outer gates around it |
-| Pre-change impact & decision calibration | `blast-radius` (post-edit check) | `sonar`, `lighthouse`, `teardown`, `spark`, `discuss` (pre-edit) |
-| Repository architecture health & docs | `correct`, `no-prose` | `keel`, `doc-maintain`, `repo-hygiene`, `stack`, `bases/go/` |
+| Core coding loop & prototyping | `poteto-mode`, `architect`, `arena`, `tdd`, `deslop`, `unslop` | `feature-guidance` routes matching sections of `engineering.md` into `feature` |
+| Pre-change impact & decision calibration | `blast-radius` (post-edit check) | `sonar`, `lighthouse`, `teardown`, `spark`, `discuss-first` (pre-edit) |
+| Repository architecture health & docs | `correct`, `no-prose` | `keel`, `curate`, `scripts/doc-refs.mjs`, `bases/check-all-drift.mjs` + `bases/go/` |
 | Pre-commit & PR/MR review | `interrogate`, `thermos`, `opening-a-pr` | `review-gate` (extends `opening-a-pr`) + self-contained `pr-review` (`R1–R8`) |
 | Safe releases & delivery | `babysit`, `make-pr-easy-to-review` | `airlock` (Expand-and-Contract) + `ship` |
 
@@ -40,7 +40,7 @@ flowchart TB
 | --- | --- | --- |
 | `converge` vs. `ketchup` | Full-thread live-verified accounting of every earlier task & decision | Catching up on what changed since your last message |
 | `debrief` vs. `teach` | Extracting transferable, standard-grounded systems knowledge from a problem | Explaining how/why the current code or change works |
-| `discuss` vs. `interrogate` | Settling open product/design choices collaboratively before building | Adversarially stress-testing an already-proposed design or diff |
+| `discuss-first` vs. `interrogate` | Settling open product/design choices collaboratively before locking a multi-phase plan | Adversarially stress-testing an already-proposed design or diff |
 | `script-it` vs. `automate-me` | Turning repeated manual CLI/ops steps into a deterministic tested script | Capturing personal working preferences into a `-mode` skill |
 | `folio` vs. prose replies | Producing a standalone offline visual HTML report/explainer | Everyday text/table/Mermaid chat answers |
 | `principle-stratified-architecture` vs. `principle-service-architecture` | Concept layering, rich domain vs. thin CRUD, mechanism-vs-policy purity | Backend Service Chassis, DB table ownership, tx/async failure semantics (may co-activate on backend boundaries) |
@@ -58,10 +58,9 @@ flowchart TB
 3. **How the two layers compose:**
    - **Skills:** `pstack-keel` skills list `Optional helpers` pointing to `pstack` skills (`unslop`, `technical-writing`, `correct`, `reflect`, `architect`, `arena`, `tdd`) when present.
    - **Playbooks:** `pstack`'s `poteto-mode` discovers user playbooks in `~/.agents/playbooks/`:
+     - `feature-guidance.md` extends bundled `feature`.
      - `review-gate.md` extends bundled `opening-a-pr`.
      - `discuss-first.md` extends bundled `multi-phase-plan`.
-     - `craft-feature.md` stands alongside bundled `Feature` for high-bar core modules and complex UI.
-     - `migrate.md` audits existing harness rules and checks conflicts against an installed `pstack`.
 4. After upgrading `pstack-claude`, verify playbook anchors still match upstream wording:
    ```bash
    node <path-to-pstack>/skills/poteto-mode/scripts/check-playbooks.mjs
@@ -74,9 +73,8 @@ flowchart TB
 Core skills work independently across Agent Skills-compatible harnesses, subject to each capability's normal environment prerequisites:
 
 - **`pr-review`** carries all 8 domain rubrics (`skills/pr-review/references/01..08`) inline.
-- **`review-gate.md`** and **`craft-feature.md`** work with built-in fallbacks when `ce-simplify-code`, `impeccable`, `architect`, or `arena` are not installed.
-- **`migrate.md`** requires an installed `pstack` copy to compare conflicts; without `pstack`, it only inventories your current harness config.
-- **Helper script prerequisites:** `skills/sonar/scripts/cochange.mjs`, `skills/doc-maintain/scripts/doc-refs.mjs`, and `skills/airlock/scripts/airlock.mjs --diff-base` require `git`; `skills/stack/scripts/stack.mjs --online` requires network access to public registries; `bases/go/` requires Go and `golangci-lint`; `skills/folio/scripts/verify.mjs` requires only Node.js 20+.
+- **`review-gate.md`** and **`feature-guidance.md`** work with built-in fallbacks when `impeccable`, `architect`, or `arena` are not installed.
+- **Helper script prerequisites:** `skills/sonar/scripts/cochange.mjs`, `scripts/doc-refs.mjs`, and `skills/airlock/scripts/airlock.mjs --diff-base` require `git`; `skills/teardown/scripts/stack.mjs --online` requires network access to public registries; `bases/go/` requires Go and `golangci-lint`; `skills/folio/scripts/verify.mjs` requires only Node.js 20+.
 
 ---
 

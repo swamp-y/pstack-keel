@@ -1,6 +1,7 @@
 ---
 name: converge
-description: "Re-converge a branching conversation with zero silent drops: checks live repo/PR/task state first, accounts for every earlier task and optional suggestion (done, dropped/split out, or still open), and gives a self-contained decision list with external-impact and risk context so the user never has to scroll up. Use for /converge, 收拢, 收拢上下文, 重新整理待拍板项, 理顺思路, or 'what still stands'."
+disable-model-invocation: true
+description: "Manual ONLY (/converge). Re-converge a branching conversation with zero silent drops: checks live repo/PR state first, accounts for every prior task/suggestion, outputs a self-contained decision list."
 ---
 
 # Converge

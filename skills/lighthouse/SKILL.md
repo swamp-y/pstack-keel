@@ -1,6 +1,7 @@
 ---
 name: lighthouse
-description: "Anti-sycophancy technical referee and context-calibrated architecture standard checker: establishes the verified first-line industry standard, weighs options across 5 context decision drivers (product role, stage, hardware/runtime envelope, maintenance tax, existing chassis), and checks whether an idea or existing module drifted. Use for /lighthouse, 领航, 纠偏, 标准答案, 行业标准怎么做, 怎么选, or 我们是不是被带偏了."
+disable-model-invocation: true
+description: "Manual ONLY (/lighthouse). Anti-sycophancy technical referee & context-calibrated standard checker: establish verified industry standard, weigh 5 decision drivers, detect drift."
 ---
 
 # Lighthouse
@@ -25,4 +26,4 @@ Lead with the clearest supported conclusion; when decisive evidence is missing, 
 
 ## Optional helpers
 
-Use if installed; skip silently otherwise: `debrief`, `stack`, `principle-decision-briefing`, `unslop`.
+Use if installed; skip silently otherwise: `debrief`, `teardown`, `principle-decision-briefing`, `unslop`.

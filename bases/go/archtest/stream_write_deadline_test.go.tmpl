@@ -15,30 +15,19 @@ import (
 
 // Template: D4-GUARD HTTP/2 Stream Write-Deadline Reset Guard (stdlib only).
 //
-// Copy into internal/archtest/stream_write_deadline_test.go. This file shares
-// `moduleRootRel` from module_boundary_test.go.tmpl; if copied standalone without
-// module_boundary_test.go, declare `const moduleRootRel = "../.."` here.
+// Copy into internal/archtest/stream_write_deadline_test.go alongside companion
+// stream_write_deadline_fixtures_test.go. Shares `moduleRootRel` from module_boundary_test.go.tmpl;
+// if copied standalone, declare `const moduleRootRel = "../.."`.
 //
 // In Go's net/http HTTP/2 server, ResponseController.SetWriteDeadline starts a per-stream timer
-// that continues ticking after Flush() returns. Leaving a non-zero write deadline armed across
-// idle SSE or streaming intervals causes spurious RST_STREAM / stream reset failures.
-//
-// Every HTTP streaming function that arms a non-zero SetWriteDeadline(...) and calls Flush() must
-// unconditionally reset SetWriteDeadline(time.Time{}) on every non-error continuation path before:
-//   - returning or branching away (except strict Flush error-abort guards like
-//     `if err := rc.Flush(); err != nil { return err }`),
-//   - entering a blocking `for`, `range`, or `select` statement, or
-//   - ending a loop iteration (`for` / `range` body end, `continue`, or loop `break`).
-//
-// Function-level `defer rc.SetWriteDeadline(time.Time{})` and `errcheck`-compliant
-// `defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()` excuse flushes executed outside loops
-// (`loopDepth == 0`) on function return/exit, because `defer` runs only when the enclosing function
-// returns — never between iterations of a streaming `for` / `range` loop.
-//
-// Single-file heuristic trade-off: this guard scans only non-test `.go` files that import
-// `"net/http"` (non-blank), avoiding false positives on raw `net.Conn` / `bufio.Writer` code while
-// remaining stdlib-only and type-checker-free. Keep each HTTP streaming helper's SetWriteDeadline
-// and Flush calls in a file that imports `"net/http"` and in the same function scope.
+// that continues ticking after Flush() returns; leaving it non-zero across idle SSE/streaming
+// intervals causes spurious RST_STREAM failures. Every non-test `.go` file importing `"net/http"`
+// (non-blank) that arms a non-zero SetWriteDeadline(...) and calls Flush() in the same function
+// scope must unconditionally reset SetWriteDeadline(time.Time{}) on every non-error continuation
+// path before returning/branching (except strict Flush error-abort guards), entering a blocking
+// `for`/`range`/`select`, or ending a loop iteration. Function-level defer resets (direct or
+// errcheck-compliant IIFE) excuse only flushes outside loops (`loopDepth == 0`) on function return.
+// Single-file heuristic keeps the guard stdlib-only and type-checker-free.
 
 // Keep empty on greenfield repos (zero-ratchet). On live legacy repos, map relative file -> max count (shrink-only).
 var legacyStreamWriteDeadlineBaseline = map[string]int{}
@@ -55,275 +44,6 @@ func TestStreamWriteDeadlineResetAfterFlush(t *testing.T) {
 			"D4-GUARD unreset HTTP stream write deadline (call controller.SetWriteDeadline(time.Time{}) immediately after Flush() so Go's HTTP/2 per-stream write timer does not fire RST_STREAM during idle intervals):\n- %s",
 			strings.Join(problems, "\n- "),
 		)
-	}
-}
-
-func TestStreamWriteDeadlineDetectsPlantedViolation(t *testing.T) {
-	const plantedHTTP = `package sample
-
-import (
-	stdhttp "net/http"
-	stdtime "time"
-)
-
-func badUnreset(w stdhttp.ResponseWriter, d stdtime.Duration) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-}
-
-func badResetBeforeFlush(w stdhttp.ResponseWriter, d stdtime.Duration) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-}
-
-func goodResetAfterFlush(w stdhttp.ResponseWriter, d stdtime.Duration) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-}
-
-func goodDeferReset(w stdhttp.ResponseWriter, d stdtime.Duration) {
-	rc := stdhttp.NewResponseController(w)
-	defer rc.SetWriteDeadline(stdtime.Time{})
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-}
-
-func goodDeferIIFE(w stdhttp.ResponseWriter, d stdtime.Duration) error {
-	rc := stdhttp.NewResponseController(w)
-	defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	return rc.Flush()
-}
-
-func goodErrorAbortInline(w stdhttp.ResponseWriter, d stdtime.Duration) error {
-	rc := stdhttp.NewResponseController(w)
-	if err := rc.SetWriteDeadline(stdtime.Now().Add(d)); err != nil {
-		return err
-	}
-	if err := rc.Flush(); err != nil {
-		return err
-	}
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-	return nil
-}
-
-func goodErrorAbortSeparate(w stdhttp.ResponseWriter, d stdtime.Duration) error {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	err := rc.Flush()
-	if err != nil {
-		return err
-	}
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-	return nil
-}
-
-func badNonErrorEarlyReturn(w stdhttp.ResponseWriter, d stdtime.Duration, stopNow bool) error {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-	if stopNow {
-		return nil
-	}
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-	return nil
-}
-
-func badSuccessCheckEarlyReturn(w stdhttp.ResponseWriter, d stdtime.Duration, stopNow bool) error {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	err := rc.Flush()
-	if err == nil && stopNow {
-		return nil
-	}
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-	return err
-}
-
-func badMultiPhaseHandshakeBeforeLoop(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-	for msg := range ch {
-		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-		_, _ = w.Write([]byte(msg))
-		_ = rc.Flush()
-		_ = rc.SetWriteDeadline(stdtime.Time{})
-	}
-}
-
-func badConditionalReset(w stdhttp.ResponseWriter, d stdtime.Duration, flag bool) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-	if flag {
-		_ = rc.SetWriteDeadline(stdtime.Time{})
-	}
-}
-
-func goodExhaustiveConditionalReset(w stdhttp.ResponseWriter, d stdtime.Duration, flag bool) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-	if flag {
-		_ = rc.SetWriteDeadline(stdtime.Time{})
-	} else {
-		_ = rc.SetWriteDeadline(stdtime.Time{})
-	}
-}
-
-func badRearmAfterReset(w stdhttp.ResponseWriter, d stdtime.Duration) {
-	rc := stdhttp.NewResponseController(w)
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-	_ = rc.SetWriteDeadline(stdtime.Time{})
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	_ = rc.Flush()
-}
-
-func badLoopDeferWithoutPerIterReset(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) {
-	rc := stdhttp.NewResponseController(w)
-	defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
-	for msg := range ch {
-		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-		_, _ = w.Write([]byte(msg))
-		_ = rc.Flush()
-	}
-}
-
-func goodLoopPerIterReset(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) error {
-	rc := stdhttp.NewResponseController(w)
-	for msg := range ch {
-		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-		_, _ = w.Write([]byte(msg))
-		if err := rc.Flush(); err != nil {
-			return err
-		}
-		_ = rc.SetWriteDeadline(stdtime.Time{})
-	}
-	return nil
-}
-
-func closureIsolation(w stdhttp.ResponseWriter, d stdtime.Duration) {
-	rc := stdhttp.NewResponseController(w)
-	// Outer sets deadline, inner only flushes -> neither scope calls both.
-	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-	innerOnlyFlush := func() {
-		_ = rc.Flush()
-	}
-	innerOnlyFlush()
-
-	// Inner reset does not excuse outer flush.
-	outerWithInnerReset := func() {
-		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-		_ = rc.Flush()
-		resetOnly := func() {
-			_ = rc.SetWriteDeadline(stdtime.Time{})
-		}
-		resetOnly()
-	}
-	outerWithInnerReset()
-
-	// Outer defer does not excuse inner closure.
-	outerDeferWithBadInner := func() {
-		defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
-		badInner := func() {
-			_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
-			_ = rc.Flush()
-		}
-		badInner()
-	}
-	outerDeferWithBadInner()
-}
-`
-	lines, err := parseUnresetStreamWriteDeadlineLines("planted_http.go", plantedHTTP)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Expected violations:
-	// - line 11: badUnreset Flush()
-	// - line 18: badResetBeforeFlush Flush()
-	// - line 68: badNonErrorEarlyReturn Flush()
-	// - line 79: badSuccessCheckEarlyReturn Flush()
-	// - line 90: badMultiPhaseHandshakeBeforeLoop handshake Flush() before for loop
-	// - line 102: badConditionalReset Flush()
-	// - line 125: badRearmAfterReset second Flush()
-	// - line 134: badLoopDeferWithoutPerIterReset Flush() inside loop
-	// - line 163: outerWithInnerReset Flush()
-	// - line 176: badInner Flush()
-	want := []int{11, 18, 68, 79, 90, 102, 125, 134, 163, 176}
-	if !slices.Equal(lines, want) {
-		t.Fatalf("expected planted stream write-deadline violations on lines %v, got %v", want, lines)
-	}
-
-	const plantedDotTime = `package sample
-
-import (
-	"net/http"
-	. "time"
-)
-
-func goodDotTimeReset(w http.ResponseWriter, d Duration) {
-	rc := http.NewResponseController(w)
-	_ = rc.SetWriteDeadline(Now().Add(d))
-	_ = rc.Flush()
-	_ = rc.SetWriteDeadline(Time{})
-}
-
-func goodDotTimeDeferIIFE(w http.ResponseWriter, d Duration) {
-	rc := http.NewResponseController(w)
-	defer func() { _ = rc.SetWriteDeadline(Time{}) }()
-	_ = rc.SetWriteDeadline(Now().Add(d))
-	_ = rc.Flush()
-}
-
-func badDotTimeUnreset(w http.ResponseWriter, d Duration) {
-	rc := http.NewResponseController(w)
-	_ = rc.SetWriteDeadline(Now().Add(d))
-	_ = rc.Flush()
-}
-`
-	dotLines, err := parseUnresetStreamWriteDeadlineLines("planted_dot_time.go", plantedDotTime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantDot := []int{25}
-	if !slices.Equal(dotLines, wantDot) {
-		t.Fatalf("expected dot-import time violations on lines %v, got %v", wantDot, dotLines)
-	}
-
-	const plantedNonHTTP = `package sample
-
-import (
-	"bufio"
-	"net"
-	"time"
-)
-
-func nonHTTPConn(conn net.Conn, bw *bufio.Writer, d time.Duration) {
-	_ = conn.SetWriteDeadline(time.Now().Add(d))
-	_ = bw.Flush()
-}
-`
-	nonHTTPLines, err := parseUnresetStreamWriteDeadlineLines("planted_non_http.go", plantedNonHTTP)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(nonHTTPLines) != 0 {
-		t.Fatalf("expected non-HTTP file to have 0 violations, got %v", nonHTTPLines)
-	}
-
-	problems := compareStreamWriteDeadlineBaseline(
-		map[string][]int{"internal/stream/http.go": {42}},
-		map[string]int{"internal/legacy/old.go": 1},
-	)
-	if len(problems) != 2 {
-		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
 	}
 }
 
@@ -366,7 +86,6 @@ func parseUnresetStreamWriteDeadlineLines(filename string, src any) ([]int, erro
 	importsNetHTTP := false
 	timeImportNames := map[string]bool{}
 	timeDotImported := false
-
 	for _, imp := range file.Imports {
 		pkgPath, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
@@ -384,7 +103,6 @@ func parseUnresetStreamWriteDeadlineLines(filename string, src any) ([]int, erro
 			}
 			switch imp.Name.Name {
 			case "_":
-				continue
 			case ".":
 				timeDotImported = true
 			default:
@@ -418,10 +136,8 @@ func parseUnresetStreamWriteDeadlineLines(filename string, src any) ([]int, erro
 
 	var lines []int
 	for _, body := range bodies {
-		positions := inspectStreamWriteDeadlineScope(body, timeImportNames, timeDotImported)
-		for _, pos := range positions {
-			line := fset.Position(pos).Line
-			if !slices.Contains(lines, line) {
+		for _, pos := range inspectStreamWriteDeadlineScope(body, timeImportNames, timeDotImported) {
+			if line := fset.Position(pos).Line; !slices.Contains(lines, line) {
 				lines = append(lines, line)
 			}
 		}
@@ -458,10 +174,8 @@ func inspectStreamWriteDeadlineScope(body *ast.BlockStmt, timeImportNames map[st
 		timeDotImported: timeDotImported,
 	}
 	out, terminated := w.walkStmts(body.List, streamDeadlineState{}, 0, breakableNone, nil)
-	if !terminated && out.unresetFlushPos != token.NoPos {
-		if !(out.hasDeferredReset && !out.unresetFlushLoop) {
-			w.recordViolation(out.unresetFlushPos)
-		}
+	if !terminated && out.unresetFlushPos != token.NoPos && (!out.hasDeferredReset || out.unresetFlushLoop) {
+		w.recordViolation(out.unresetFlushPos)
 	}
 	return w.violations
 }
@@ -473,6 +187,23 @@ func (w *streamDeadlineWalker) recordViolation(pos token.Pos) {
 	w.violations = append(w.violations, pos)
 }
 
+func (w *streamDeadlineWalker) clearUnreset(st *streamDeadlineState) {
+	if st.unresetFlushPos != token.NoPos {
+		w.recordViolation(st.unresetFlushPos)
+		st.unresetFlushPos, st.unresetFlushLoop = token.NoPos, false
+	}
+}
+
+func (w *streamDeadlineWalker) walkOptionalInit(init ast.Stmt, st streamDeadlineState, loopDepth int, bkind breakableKind, breakStates *[]streamDeadlineState) (streamDeadlineState, bool) {
+	if init == nil {
+		return st, false
+	}
+	var initTerm bool
+	st, initTerm = w.walkStmt(init, st, loopDepth, bkind, breakStates)
+	st.lastFlushErrVar = ""
+	return st, initTerm
+}
+
 func mergeStreamDeadlineStates(a, b streamDeadlineState) streamDeadlineState {
 	merged := streamDeadlineState{
 		nonZeroArmed:     a.nonZeroArmed || b.nonZeroArmed,
@@ -480,11 +211,7 @@ func mergeStreamDeadlineStates(a, b streamDeadlineState) streamDeadlineState {
 	}
 	switch {
 	case a.unresetFlushPos != token.NoPos && b.unresetFlushPos != token.NoPos:
-		if a.unresetFlushPos <= b.unresetFlushPos {
-			merged.unresetFlushPos = a.unresetFlushPos
-		} else {
-			merged.unresetFlushPos = b.unresetFlushPos
-		}
+		merged.unresetFlushPos = min(a.unresetFlushPos, b.unresetFlushPos)
 		merged.unresetFlushLoop = a.unresetFlushLoop || b.unresetFlushLoop
 	case a.unresetFlushPos != token.NoPos:
 		merged.unresetFlushPos = a.unresetFlushPos
@@ -514,19 +241,15 @@ func (w *streamDeadlineWalker) walkStmt(stmt ast.Stmt, st streamDeadlineState, l
 	if stmt == nil {
 		return st, false
 	}
-
 	switch typed := stmt.(type) {
 	case *ast.LabeledStmt:
 		return w.walkStmt(typed.Stmt, st, loopDepth, bkind, breakStates)
-
 	case *ast.BlockStmt:
 		return w.walkStmts(typed.List, st, loopDepth, bkind, breakStates)
-
 	case *ast.ExprStmt:
 		st.lastFlushErrVar = ""
 		w.walkExpr(typed.X, &st, loopDepth)
 		return st, false
-
 	case *ast.AssignStmt:
 		st.lastFlushErrVar = ""
 		for _, lhs := range typed.Lhs {
@@ -541,7 +264,6 @@ func (w *streamDeadlineWalker) walkStmt(stmt ast.Stmt, st streamDeadlineState, l
 			}
 		}
 		return st, false
-
 	case *ast.DeclStmt:
 		st.lastFlushErrVar = ""
 		gen, ok := typed.Decl.(*ast.GenDecl)
@@ -561,23 +283,19 @@ func (w *streamDeadlineWalker) walkStmt(stmt ast.Stmt, st streamDeadlineState, l
 			}
 		}
 		return st, false
-
 	case *ast.SendStmt:
 		st.lastFlushErrVar = ""
 		w.walkExpr(typed.Chan, &st, loopDepth)
 		w.walkExpr(typed.Value, &st, loopDepth)
 		return st, false
-
 	case *ast.IncDecStmt:
 		st.lastFlushErrVar = ""
 		w.walkExpr(typed.X, &st, loopDepth)
 		return st, false
-
 	case *ast.GoStmt:
 		// Asynchronous goroutine launch does not synchronously reset the current scope's write deadline.
 		st.lastFlushErrVar = ""
 		return st, false
-
 	case *ast.DeferStmt:
 		st.lastFlushErrVar = ""
 		if isDeferredZeroWriteDeadline(typed, w.timeImportNames, w.timeDotImported) {
@@ -590,19 +308,15 @@ func (w *streamDeadlineWalker) walkStmt(stmt ast.Stmt, st streamDeadlineState, l
 			}
 		}
 		return st, false
-
 	case *ast.ReturnStmt:
 		st.lastFlushErrVar = ""
 		for _, res := range typed.Results {
 			w.walkExpr(res, &st, loopDepth)
 		}
-		if st.unresetFlushPos != token.NoPos {
-			if !(st.hasDeferredReset && loopDepth == 0 && !st.unresetFlushLoop) {
-				w.recordViolation(st.unresetFlushPos)
-			}
+		if st.unresetFlushPos != token.NoPos && (!st.hasDeferredReset || loopDepth != 0 || st.unresetFlushLoop) {
+			w.recordViolation(st.unresetFlushPos)
 		}
 		return st, true
-
 	case *ast.BranchStmt:
 		st.lastFlushErrVar = ""
 		switch typed.Tok {
@@ -623,166 +337,123 @@ func (w *streamDeadlineWalker) walkStmt(stmt ast.Stmt, st streamDeadlineState, l
 		default:
 			return st, false
 		}
-
 	case *ast.IfStmt:
-		prevFlushErrVar := st.lastFlushErrVar
-		st.lastFlushErrVar = ""
-		flushErrVar := prevFlushErrVar
-		if typed.Init != nil {
-			var initTerm bool
-			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
-			if initTerm {
-				return st, true
-			}
-			flushErrVar = st.lastFlushErrVar
-		}
-		w.walkExpr(typed.Cond, &st, loopDepth)
-		st.lastFlushErrVar = ""
-
-		isErrAbort := condImpliesFlushError(typed.Cond, flushErrVar)
-		isStrictSuccess := condStrictlyFlushNil(typed.Cond, flushErrVar)
-
-		thenState := st
-		if isErrAbort {
-			// Strict Flush error-abort branch: the stream write already failed.
-			thenState.unresetFlushPos = token.NoPos
-			thenState.unresetFlushLoop = false
-			thenState.nonZeroArmed = false
-		}
-		thenOut, thenTerm := w.walkStmts(typed.Body.List, thenState, loopDepth, bkind, breakStates)
-
-		elseState := st
-		if isStrictSuccess && typed.Else != nil {
-			// Strict `err == nil` guard: inside `else`, Flush failed.
-			elseState.unresetFlushPos = token.NoPos
-			elseState.unresetFlushLoop = false
-			elseState.nonZeroArmed = false
-		}
-		elseOut, elseTerm := elseState, false
-		if typed.Else != nil {
-			elseOut, elseTerm = w.walkStmt(typed.Else, elseState, loopDepth, bkind, breakStates)
-		}
-
-		switch {
-		case thenTerm && elseTerm:
-			return st, true
-		case thenTerm:
-			return elseOut, false
-		case elseTerm:
-			return thenOut, false
-		default:
-			return mergeStreamDeadlineStates(thenOut, elseOut), false
-		}
-
+		return w.walkIfStmt(typed, st, loopDepth, bkind, breakStates)
 	case *ast.ForStmt:
 		st.lastFlushErrVar = ""
-		if st.unresetFlushPos != token.NoPos {
-			w.recordViolation(st.unresetFlushPos)
-			st.unresetFlushPos = token.NoPos
-			st.unresetFlushLoop = false
-		}
-		if typed.Init != nil {
-			var initTerm bool
-			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
-			if initTerm {
-				return st, true
-			}
-			st.lastFlushErrVar = ""
+		w.clearUnreset(&st)
+		var initTerm bool
+		if st, initTerm = w.walkOptionalInit(typed.Init, st, loopDepth, bkind, breakStates); initTerm {
+			return st, true
 		}
 		if typed.Cond != nil {
 			w.walkExpr(typed.Cond, &st, loopDepth)
 		}
 		return w.walkLoopBody(typed.Body, typed.Post, st, loopDepth)
-
 	case *ast.RangeStmt:
 		st.lastFlushErrVar = ""
-		if st.unresetFlushPos != token.NoPos {
-			w.recordViolation(st.unresetFlushPos)
-			st.unresetFlushPos = token.NoPos
-			st.unresetFlushLoop = false
-		}
+		w.clearUnreset(&st)
 		w.walkExpr(typed.X, &st, loopDepth)
 		return w.walkLoopBody(typed.Body, nil, st, loopDepth)
-
 	case *ast.SelectStmt:
-		st.lastFlushErrVar = ""
-		if st.unresetFlushPos != token.NoPos {
-			w.recordViolation(st.unresetFlushPos)
-			st.unresetFlushPos = token.NoPos
-			st.unresetFlushLoop = false
-		}
-		if typed.Body == nil || len(typed.Body.List) == 0 {
-			return st, true
-		}
-		var localBreaks []streamDeadlineState
-		var exitStates []streamDeadlineState
-		for _, raw := range typed.Body.List {
-			cc, ok := raw.(*ast.CommClause)
-			if !ok {
-				continue
-			}
-			caseState := st
-			if cc.Comm != nil {
-				var commTerm bool
-				caseState, commTerm = w.walkStmt(cc.Comm, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks)
-				if commTerm {
-					continue
-				}
-			}
-			caseOut, caseTerm := w.walkStmts(cc.Body, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks)
-			if !caseTerm {
-				exitStates = append(exitStates, caseOut)
-			}
-		}
-		exitStates = append(exitStates, localBreaks...)
-		if len(exitStates) == 0 {
-			return st, true
-		}
-		merged := exitStates[0]
-		for _, next := range exitStates[1:] {
-			merged = mergeStreamDeadlineStates(merged, next)
-		}
-		return merged, false
-
+		return w.walkSelectStmt(typed, st, loopDepth)
 	case *ast.SwitchStmt:
 		st.lastFlushErrVar = ""
-		if typed.Init != nil {
-			var initTerm bool
-			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
-			if initTerm {
-				return st, true
-			}
-			st.lastFlushErrVar = ""
+		var initTerm bool
+		if st, initTerm = w.walkOptionalInit(typed.Init, st, loopDepth, bkind, breakStates); initTerm {
+			return st, true
 		}
 		if typed.Tag != nil {
 			w.walkExpr(typed.Tag, &st, loopDepth)
 		}
 		return w.walkSwitchBody(typed.Body, st, loopDepth)
-
 	case *ast.TypeSwitchStmt:
 		st.lastFlushErrVar = ""
-		if typed.Init != nil {
-			var initTerm bool
-			st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates)
-			if initTerm {
-				return st, true
-			}
-			st.lastFlushErrVar = ""
+		var initTerm bool
+		if st, initTerm = w.walkOptionalInit(typed.Init, st, loopDepth, bkind, breakStates); initTerm {
+			return st, true
 		}
-		if typed.Assign != nil {
-			var assignTerm bool
-			st, assignTerm = w.walkStmt(typed.Assign, st, loopDepth, bkind, breakStates)
-			if assignTerm {
-				return st, true
-			}
-			st.lastFlushErrVar = ""
+		if st, initTerm = w.walkOptionalInit(typed.Assign, st, loopDepth, bkind, breakStates); initTerm {
+			return st, true
 		}
 		return w.walkSwitchBody(typed.Body, st, loopDepth)
-
 	default:
 		st.lastFlushErrVar = ""
 		return st, false
 	}
+}
+
+func (w *streamDeadlineWalker) walkIfStmt(typed *ast.IfStmt, st streamDeadlineState, loopDepth int, bkind breakableKind, breakStates *[]streamDeadlineState) (streamDeadlineState, bool) {
+	flushErrVar := st.lastFlushErrVar
+	st.lastFlushErrVar = ""
+	if typed.Init != nil {
+		var initTerm bool
+		if st, initTerm = w.walkStmt(typed.Init, st, loopDepth, bkind, breakStates); initTerm {
+			return st, true
+		}
+		flushErrVar = st.lastFlushErrVar
+	}
+	w.walkExpr(typed.Cond, &st, loopDepth)
+	st.lastFlushErrVar = ""
+
+	thenState := st
+	if condImpliesFlushError(typed.Cond, flushErrVar) {
+		thenState.unresetFlushPos, thenState.unresetFlushLoop, thenState.nonZeroArmed = token.NoPos, false, false
+	}
+	thenOut, thenTerm := w.walkStmts(typed.Body.List, thenState, loopDepth, bkind, breakStates)
+
+	elseState := st
+	if condStrictlyFlushNil(typed.Cond, flushErrVar) && typed.Else != nil {
+		elseState.unresetFlushPos, elseState.unresetFlushLoop, elseState.nonZeroArmed = token.NoPos, false, false
+	}
+	elseOut, elseTerm := elseState, false
+	if typed.Else != nil {
+		elseOut, elseTerm = w.walkStmt(typed.Else, elseState, loopDepth, bkind, breakStates)
+	}
+	switch {
+	case thenTerm && elseTerm:
+		return st, true
+	case thenTerm:
+		return elseOut, false
+	case elseTerm:
+		return thenOut, false
+	default:
+		return mergeStreamDeadlineStates(thenOut, elseOut), false
+	}
+}
+
+func (w *streamDeadlineWalker) walkSelectStmt(typed *ast.SelectStmt, st streamDeadlineState, loopDepth int) (streamDeadlineState, bool) {
+	st.lastFlushErrVar = ""
+	w.clearUnreset(&st)
+	if typed.Body == nil || len(typed.Body.List) == 0 {
+		return st, true
+	}
+	var localBreaks, exitStates []streamDeadlineState
+	for _, raw := range typed.Body.List {
+		cc, ok := raw.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		caseState := st
+		if cc.Comm != nil {
+			var commTerm bool
+			if caseState, commTerm = w.walkStmt(cc.Comm, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks); commTerm {
+				continue
+			}
+		}
+		if caseOut, caseTerm := w.walkStmts(cc.Body, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks); !caseTerm {
+			exitStates = append(exitStates, caseOut)
+		}
+	}
+	exitStates = append(exitStates, localBreaks...)
+	if len(exitStates) == 0 {
+		return st, true
+	}
+	merged := exitStates[0]
+	for _, next := range exitStates[1:] {
+		merged = mergeStreamDeadlineStates(merged, next)
+	}
+	return merged, false
 }
 
 func (w *streamDeadlineWalker) walkLoopBody(body *ast.BlockStmt, post ast.Stmt, preLoop streamDeadlineState, loopDepth int) (streamDeadlineState, bool) {
@@ -793,25 +464,20 @@ func (w *streamDeadlineWalker) walkLoopBody(body *ast.BlockStmt, post ast.Stmt, 
 	if !iterTerm && post != nil {
 		iterOut, iterTerm = w.walkStmt(post, iterOut, loopDepth+1, breakableLoop, nil)
 	}
-	if !iterTerm && iterOut.unresetFlushPos != token.NoPos {
-		w.recordViolation(iterOut.unresetFlushPos)
-		iterOut.unresetFlushPos = token.NoPos
-		iterOut.unresetFlushLoop = false
+	if !iterTerm {
+		w.clearUnreset(&iterOut)
 	}
 	// If iteration 1 left a non-zero deadline armed (without flushing yet), check a second pass
 	// so a cross-iteration SetWriteDeadline -> next-iteration Flush is also caught.
 	if !iterTerm && iterOut.nonZeroArmed && !preLoop.nonZeroArmed {
 		pass2In := mergeStreamDeadlineStates(preLoop, iterOut)
-		pass2In.unresetFlushPos = token.NoPos
-		pass2In.unresetFlushLoop = false
+		pass2In.unresetFlushPos, pass2In.unresetFlushLoop = token.NoPos, false
 		pass2Out, pass2Term := w.walkStmts(body.List, pass2In, loopDepth+1, breakableLoop, nil)
 		if !pass2Term && post != nil {
 			pass2Out, pass2Term = w.walkStmt(post, pass2Out, loopDepth+1, breakableLoop, nil)
 		}
-		if !pass2Term && pass2Out.unresetFlushPos != token.NoPos {
-			w.recordViolation(pass2Out.unresetFlushPos)
-			pass2Out.unresetFlushPos = token.NoPos
-			pass2Out.unresetFlushLoop = false
+		if !pass2Term {
+			w.clearUnreset(&pass2Out)
 		}
 		iterOut = pass2Out
 	}
@@ -826,11 +492,10 @@ func (w *streamDeadlineWalker) walkSwitchBody(body *ast.BlockStmt, st streamDead
 		return st, false
 	}
 	var (
-		localBreaks      []streamDeadlineState
-		exitStates       []streamDeadlineState
-		hasDefault       bool
-		hasFallthroughIn bool
-		fallthroughState streamDeadlineState
+		localBreaks, exitStates []streamDeadlineState
+		hasDefault              bool
+		hasFallthroughIn        bool
+		fallthroughState        streamDeadlineState
 	)
 	for _, raw := range body.List {
 		cc, ok := raw.(*ast.CaseClause)
@@ -859,8 +524,7 @@ func (w *streamDeadlineWalker) walkSwitchBody(body *ast.BlockStmt, st streamDead
 		caseOut, caseTerm := w.walkStmts(stmts, caseState, loopDepth, breakableSwitchOrSelect, &localBreaks)
 		if !caseTerm {
 			if endsWithFallthrough {
-				hasFallthroughIn = true
-				fallthroughState = caseOut
+				hasFallthroughIn, fallthroughState = true, caseOut
 			} else {
 				exitStates = append(exitStates, caseOut)
 			}
@@ -907,18 +571,13 @@ func (w *streamDeadlineWalker) walkExpr(expr ast.Expr, st *streamDeadlineState, 
 			}
 			if isZeroTimeExpr(call.Args[0], w.timeImportNames, w.timeDotImported) {
 				st.nonZeroArmed = false
-				st.unresetFlushPos = token.NoPos
-				st.unresetFlushLoop = false
-				st.lastFlushErrVar = ""
+				st.unresetFlushPos, st.unresetFlushLoop = token.NoPos, false
 			} else {
 				st.nonZeroArmed = true
-				st.lastFlushErrVar = ""
 			}
+			st.lastFlushErrVar = ""
 		case "Flush":
-			if len(call.Args) != 0 {
-				return true
-			}
-			if st.nonZeroArmed {
+			if len(call.Args) == 0 && st.nonZeroArmed {
 				st.unresetFlushPos = call.Pos()
 				st.unresetFlushLoop = loopDepth > 0
 			}
@@ -936,41 +595,29 @@ func isFlushCallExpr(expr ast.Expr) bool {
 	return ok && sel.Sel.Name == "Flush"
 }
 
+func isNilMatch(x, y ast.Expr, errVar string) bool {
+	isNil := func(e ast.Expr) bool { return isIdentNamed(e, "nil") }
+	isTarget := func(e ast.Expr) bool { return (errVar != "" && isIdentNamed(e, errVar)) || isFlushCallExpr(e) }
+	return (isTarget(x) && isNil(y)) || (isNil(x) && isTarget(y))
+}
+
 func condImpliesFlushError(cond ast.Expr, errVar string) bool {
-	switch typed := unwrapStreamDeadlineParens(cond).(type) {
-	case *ast.BinaryExpr:
-		switch typed.Op {
-		case token.NEQ:
-			if errVar != "" && isVarNilComparison(typed.X, typed.Y, errVar) {
-				return true
-			}
-			return isFlushNilComparison(typed.X, typed.Y)
-		case token.LAND:
-			return condImpliesFlushError(typed.X, errVar) || condImpliesFlushError(typed.Y, errVar)
-		}
+	bin, ok := unwrapStreamDeadlineParens(cond).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	switch bin.Op {
+	case token.NEQ:
+		return isNilMatch(bin.X, bin.Y, errVar)
+	case token.LAND:
+		return condImpliesFlushError(bin.X, errVar) || condImpliesFlushError(bin.Y, errVar)
 	}
 	return false
 }
 
 func condStrictlyFlushNil(cond ast.Expr, errVar string) bool {
 	bin, ok := unwrapStreamDeadlineParens(cond).(*ast.BinaryExpr)
-	if !ok || bin.Op != token.EQL {
-		return false
-	}
-	if errVar != "" && isVarNilComparison(bin.X, bin.Y, errVar) {
-		return true
-	}
-	return isFlushNilComparison(bin.X, bin.Y)
-}
-
-func isVarNilComparison(x, y ast.Expr, varName string) bool {
-	return (isIdentNamed(x, varName) && isIdentNamed(y, "nil")) ||
-		(isIdentNamed(x, "nil") && isIdentNamed(y, varName))
-}
-
-func isFlushNilComparison(x, y ast.Expr) bool {
-	return (isFlushCallExpr(x) && isIdentNamed(y, "nil")) ||
-		(isIdentNamed(x, "nil") && isFlushCallExpr(y))
+	return ok && bin.Op == token.EQL && isNilMatch(bin.X, bin.Y, errVar)
 }
 
 func isIdentNamed(expr ast.Expr, name string) bool {
@@ -993,10 +640,7 @@ func deferredResetIIFE(stmt *ast.DeferStmt, timeImportNames map[string]bool, tim
 		return nil
 	}
 	fnLit, ok := unwrapStreamDeadlineParens(stmt.Call.Fun).(*ast.FuncLit)
-	if !ok || fnLit.Body == nil {
-		return nil
-	}
-	if fnLit.Type != nil && fnLit.Type.Params != nil && fnLit.Type.Params.NumFields() != 0 {
+	if !ok || fnLit.Body == nil || (fnLit.Type != nil && fnLit.Type.Params != nil && fnLit.Type.Params.NumFields() != 0) {
 		return nil
 	}
 	if blockUnconditionallyResetsDeadline(fnLit.Body.List, timeImportNames, timeDotImported) {

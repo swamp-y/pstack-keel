@@ -1,0 +1,278 @@
+package archtest
+
+import (
+	"slices"
+	"testing"
+)
+
+// Companion planted-violation fixtures for stream_write_deadline_test.go.tmpl (D4-GUARD).
+// Copy alongside stream_write_deadline_test.go into internal/archtest/stream_write_deadline_fixtures_test.go.
+
+func TestStreamWriteDeadlineDetectsPlantedViolation(t *testing.T) {
+	const plantedHTTP = `package sample
+
+import (
+	stdhttp "net/http"
+	stdtime "time"
+)
+
+func badUnreset(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func badResetBeforeFlush(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func goodResetAfterFlush(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+}
+
+func goodDeferReset(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	defer rc.SetWriteDeadline(stdtime.Time{})
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func goodDeferIIFE(w stdhttp.ResponseWriter, d stdtime.Duration) error {
+	rc := stdhttp.NewResponseController(w)
+	defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	return rc.Flush()
+}
+
+func goodErrorAbortInline(w stdhttp.ResponseWriter, d stdtime.Duration) error {
+	rc := stdhttp.NewResponseController(w)
+	if err := rc.SetWriteDeadline(stdtime.Now().Add(d)); err != nil {
+		return err
+	}
+	if err := rc.Flush(); err != nil {
+		return err
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return nil
+}
+
+func goodErrorAbortSeparate(w stdhttp.ResponseWriter, d stdtime.Duration) error {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	err := rc.Flush()
+	if err != nil {
+		return err
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return nil
+}
+
+func badNonErrorEarlyReturn(w stdhttp.ResponseWriter, d stdtime.Duration, stopNow bool) error {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	if stopNow {
+		return nil
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return nil
+}
+
+func badSuccessCheckEarlyReturn(w stdhttp.ResponseWriter, d stdtime.Duration, stopNow bool) error {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	err := rc.Flush()
+	if err == nil && stopNow {
+		return nil
+	}
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	return err
+}
+
+func badMultiPhaseHandshakeBeforeLoop(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	for msg := range ch {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_, _ = w.Write([]byte(msg))
+		_ = rc.Flush()
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+}
+
+func badConditionalReset(w stdhttp.ResponseWriter, d stdtime.Duration, flag bool) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	if flag {
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+}
+
+func goodExhaustiveConditionalReset(w stdhttp.ResponseWriter, d stdtime.Duration, flag bool) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	if flag {
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	} else {
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+}
+
+func badRearmAfterReset(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+	_ = rc.SetWriteDeadline(stdtime.Time{})
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	_ = rc.Flush()
+}
+
+func badLoopDeferWithoutPerIterReset(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) {
+	rc := stdhttp.NewResponseController(w)
+	defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
+	for msg := range ch {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_, _ = w.Write([]byte(msg))
+		_ = rc.Flush()
+	}
+}
+
+func goodLoopPerIterReset(w stdhttp.ResponseWriter, d stdtime.Duration, ch <-chan string) error {
+	rc := stdhttp.NewResponseController(w)
+	for msg := range ch {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_, _ = w.Write([]byte(msg))
+		if err := rc.Flush(); err != nil {
+			return err
+		}
+		_ = rc.SetWriteDeadline(stdtime.Time{})
+	}
+	return nil
+}
+
+func closureIsolation(w stdhttp.ResponseWriter, d stdtime.Duration) {
+	rc := stdhttp.NewResponseController(w)
+	// Outer sets deadline, inner only flushes -> neither scope calls both.
+	_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+	innerOnlyFlush := func() {
+		_ = rc.Flush()
+	}
+	innerOnlyFlush()
+
+	// Inner reset does not excuse outer flush.
+	outerWithInnerReset := func() {
+		_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+		_ = rc.Flush()
+		resetOnly := func() {
+			_ = rc.SetWriteDeadline(stdtime.Time{})
+		}
+		resetOnly()
+	}
+	outerWithInnerReset()
+
+	// Outer defer does not excuse inner closure.
+	outerDeferWithBadInner := func() {
+		defer func() { _ = rc.SetWriteDeadline(stdtime.Time{}) }()
+		badInner := func() {
+			_ = rc.SetWriteDeadline(stdtime.Now().Add(d))
+			_ = rc.Flush()
+		}
+		badInner()
+	}
+	outerDeferWithBadInner()
+}
+`
+	lines, err := parseUnresetStreamWriteDeadlineLines("planted_http.go", plantedHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Expected violations:
+	// - line 11: badUnreset Flush()
+	// - line 18: badResetBeforeFlush Flush()
+	// - line 68: badNonErrorEarlyReturn Flush()
+	// - line 79: badSuccessCheckEarlyReturn Flush()
+	// - line 90: badMultiPhaseHandshakeBeforeLoop handshake Flush() before for loop
+	// - line 102: badConditionalReset Flush()
+	// - line 125: badRearmAfterReset second Flush()
+	// - line 134: badLoopDeferWithoutPerIterReset Flush() inside loop
+	// - line 163: outerWithInnerReset Flush()
+	// - line 176: badInner Flush()
+	want := []int{11, 18, 68, 79, 90, 102, 125, 134, 163, 176}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("expected planted stream write-deadline violations on lines %v, got %v", want, lines)
+	}
+
+	const plantedDotTime = `package sample
+
+import (
+	"net/http"
+	. "time"
+)
+
+func goodDotTimeReset(w http.ResponseWriter, d Duration) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(Now().Add(d))
+	_ = rc.Flush()
+	_ = rc.SetWriteDeadline(Time{})
+}
+
+func goodDotTimeDeferIIFE(w http.ResponseWriter, d Duration) {
+	rc := http.NewResponseController(w)
+	defer func() { _ = rc.SetWriteDeadline(Time{}) }()
+	_ = rc.SetWriteDeadline(Now().Add(d))
+	_ = rc.Flush()
+}
+
+func badDotTimeUnreset(w http.ResponseWriter, d Duration) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(Now().Add(d))
+	_ = rc.Flush()
+}
+`
+	dotLines, err := parseUnresetStreamWriteDeadlineLines("planted_dot_time.go", plantedDotTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDot := []int{25}
+	if !slices.Equal(dotLines, wantDot) {
+		t.Fatalf("expected dot-import time violations on lines %v, got %v", wantDot, dotLines)
+	}
+
+	const plantedNonHTTP = `package sample
+
+import (
+	"bufio"
+	"net"
+	"time"
+)
+
+func nonHTTPConn(conn net.Conn, bw *bufio.Writer, d time.Duration) {
+	_ = conn.SetWriteDeadline(time.Now().Add(d))
+	_ = bw.Flush()
+}
+`
+	nonHTTPLines, err := parseUnresetStreamWriteDeadlineLines("planted_non_http.go", plantedNonHTTP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nonHTTPLines) != 0 {
+		t.Fatalf("expected non-HTTP file to have 0 violations, got %v", nonHTTPLines)
+	}
+
+	problems := compareStreamWriteDeadlineBaseline(
+		map[string][]int{"internal/stream/http.go": {42}},
+		map[string]int{"internal/legacy/old.go": 1},
+	)
+	if len(problems) != 2 {
+		t.Fatalf("expected both new violation and stale baseline detection, got %v", problems)
+	}
+}

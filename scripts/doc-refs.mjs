@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Lists broken Markdown relative links and docs that a code change may have made stale.
-// Usage, from a repository root: node <this skill folder>/scripts/doc-refs.mjs [--base <ref>] [--all] [--ignore-prefix <p1,p2>]
+// Usage, from a repository root: node scripts/doc-refs.mjs [--base <ref>] [--all] [--ignore-prefix <p1,p2>]
 //   --base           compare against this ref (default: merge-base with origin default branch, else HEAD)
 //   --all            also report heuristic bare-text path warnings (advisory; does not fail exit code)
 //   --ignore-prefix  comma-separated path prefixes to ignore in heuristic scans
 // Exit codes: 0 = no broken Markdown links and no deleted/renamed doc references; 1 = broken Markdown links or gone references.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import process from "node:process";
 
 const args = process.argv.slice(2);
@@ -42,7 +42,7 @@ for (const line of git("-c", "core.quotepath=false", "diff", "--name-status", "-
 }
 for (const f of git("-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard").split("\n").filter(Boolean)) touched.add(f);
 
-const files = git("-c", "core.quotepath=false", "ls-files", "--cached", "--others", "--exclude-standard").split("\n").filter(Boolean);
+const files = git("-c", "core.quotepath=false", "ls-files", "--cached", "--others", "--exclude-standard").split("\n").filter((f) => f && existsSync(f));
 const known = new Set(files);
 const SKIP_DOC_DIRS = /(?:^|\/)(?:node_modules|vendor|testdata|fixtures?|\.git)\//;
 const docs = files.filter((f) => f.endsWith(".md") && !SKIP_DOC_DIRS.test(f) && !f.startsWith(".") && existsSync(f));
@@ -90,14 +90,15 @@ for (const doc of docs) {
 		const at = `${doc}:${i + 1}`;
 		const line = stripCode(rawLine);
 
-		// 1. Deterministic Markdown relative link check (blocking)
+		// 1. Deterministic Markdown relative link check (blocking; site-root /... routes belong to doc-site build)
 		for (const m of line.matchAll(MD_LINK)) {
 			const rawHref = m[1].trim();
-			if (!rawHref || /^(?:https?:|mailto:|tel:|data:|#|<)/.test(rawHref) || rawHref.includes("<")) continue;
+			if (!rawHref || rawHref.startsWith("/") || /^(?:https?:|mailto:|tel:|data:|#|<)/.test(rawHref) || rawHref.includes("<")) continue;
 			let decoded = rawHref;
 			try { decoded = decodeURIComponent(rawHref); } catch {}
 			const targetAbs = resolve(root, dirname(doc), decoded);
-			if (!existsSync(targetAbs)) {
+			const insideRepo = targetAbs === root || targetAbs.startsWith(root + sep);
+			if (!insideRepo || !existsSync(targetAbs)) {
 				findings.brokenLinks.push(`${at}  ${rawHref}`);
 			}
 		}

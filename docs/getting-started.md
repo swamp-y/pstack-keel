@@ -5,7 +5,7 @@
 
 **Requirements:**
 - **Node.js 20+** (zero third-party npm packages required for the installer or helper scripts).
-- **Optional environment tools depending on which skill you invoke:** `git` (for `sonar`, `doc-maintain`, `airlock --diff-base`, `ship`), `gh` or `glab` (for remote PR/MR operations in `ship`/`pr-review`), opt-in network access (for `stack.mjs --online`), and Go/`golangci-lint` (for `bases/go/`).
+- **Optional environment tools depending on which skill you invoke:** `git` (for `sonar`, `scripts/doc-refs.mjs`, `airlock --diff-base`, `ship`, `keel`), `gh` or `glab` (for remote PR/MR operations in `ship`/`pr-review`), opt-in network access (for `teardown/scripts/stack.mjs --online`), and Go/`golangci-lint` (for `bases/go/`).
 
 ---
 
@@ -69,7 +69,7 @@ npx skills add -g swamp-y/pstack-keel --skill sonar
 npx skills add -g swamp-y/pstack-keel --skill lighthouse
 ```
 
-### Option B: Install the Full Pack (All 21 Skills + 4 Playbooks)
+### Option B: Install the Full Pack (All 19 Skills + 3 Playbooks + `engineering.md` + `doc-refs.mjs`)
 
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
@@ -78,7 +78,7 @@ cd pstack-keel
 # 1. Preview exact links and detect any name conflicts before touching disk
 node scripts/install.mjs --target all --dry-run
 
-# 2. Install all 21 skills + 4 playbooks
+# 2. Install all 19 skills, 3 playbooks, engineering.md & scripts/doc-refs.mjs
 node scripts/install.mjs --target all
 ```
 
@@ -86,10 +86,12 @@ node scripts/install.mjs --target all
 
 | Destination | Installed Content | Used By |
 | --- | --- | --- |
-| `~/.agents/skills/<skill>` | All 21 skills | Codex (natively), OpenCode, OMP, shared Agent Skills tools |
-| `~/.claude/skills/<skill>` | All 21 skills (when `~/.claude` exists) | Claude Code |
-| `~/.gemini/config/skills/<skill>` | All 21 skills (when `~/.gemini/config` exists) | Antigravity |
-| `~/.agents/playbooks/*.md` | All 4 playbooks | Discovered by `pstack`'s `poteto-mode` across harnesses |
+| `~/.agents/skills/<skill>` | All 19 skills | Codex (natively), OpenCode, OMP, shared Agent Skills tools |
+| `~/.claude/skills/<skill>` | All 19 skills (when `~/.claude` exists) | Claude Code |
+| `~/.gemini/config/skills/<skill>` | All 19 skills (when `~/.gemini/config` exists) | Antigravity |
+| `~/.agents/playbooks/*.md` | All 3 playbooks (`discuss-first`, `feature-guidance`, `review-gate`) | Discovered by `pstack`'s `poteto-mode` across harnesses |
+| `~/.agents/engineering.md` | Shared engineering decision & recovery table | Referenced by `feature-guidance.md` and `review-gate.md` |
+| `~/.agents/scripts/doc-refs.mjs` | Broken-link & stale-doc scanner | Used by `curate`, `keel`, and standalone CLI runs |
 
 > [!NOTE]
 > **Avoiding duplicate loading in Codex:** Codex natively reads `~/.agents/skills/`. Linking both `~/.agents/skills/` and `~/.codex/skills/` would load each skill twice, so `--target all` intentionally skips `~/.codex/skills/`. Pass `--target codex` explicitly if you want to install **only** into `~/.codex/skills/`.
@@ -119,7 +121,7 @@ node scripts/install.mjs --target all
 
 | Companion Skill | Complementary Role | Source & Global Install Command |
 | --- | --- | --- |
-| **`ce-simplify-code`** | Pre-review simplification in `review-gate` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) · `npx skills add -g EveryInc/compound-engineering-plugin --skill ce-simplify-code` |
+| **`ce-simplify-code`** | Optional pre-review code simplification pass alongside `engineering.md` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) · `npx skills add -g EveryInc/compound-engineering-plugin --skill ce-simplify-code` |
 | **`impeccable`** | Live browser UI/UX critique alongside `pr-review` R7 & `folio` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) · `npx skills add -g pbakaus/impeccable` |
 | **`codebase-design` & `domain-modeling`** | Deep-module vocabulary & ADR/glossary helpers | [mattpocock/skills](https://github.com/mattpocock/skills) · `npx skills add -g mattpocock/skills --skill codebase-design --skill domain-modeling` |
 | **`module-boundaries`** | Evaluating merge-vs-split module boundaries | [codybrom/clairvoyance](https://github.com/codybrom/clairvoyance) · `npx skills add -g codybrom/clairvoyance --skill module-boundaries` |

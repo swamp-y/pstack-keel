@@ -1,6 +1,6 @@
 ---
 name: principle-service-architecture
-description: "Apply when designing or writing server-side or persistence-bearing code (multi-module backends, BFFs, Server Actions, DB schemas, transactions, async workers/retries, persisted/public contracts, outbound server adapters, or cross-cutting Service Chassis). Enforces single-owner Service Chassis, strict data ownership, Expand-and-Contract evolution, and fail-fast transaction/error semantics."
+description: "Backend ownership, contracts, transactions, retries, async work, outbound calls and compatibility."
 user-invocable: false
 ---
 
@@ -16,4 +16,4 @@ Keep cross-cutting infrastructure, data ownership, and runtime failure semantics
 - **Expand-and-Contract for persisted and public contracts:** Same-wave deletion of legacy APIs applies only to internal in-repo callers with no persisted state. For database schemas, durable queue/event payloads, and externally consumed APIs, always split breaking changes across releases: **Expand** (add new field/table, dual-read or dual-write) → **Migrate** (backfill and shift traffic) → **Contract** (remove old structure only after rollout safety is confirmed).
 - **Explicit physical units and causal keys:** Name persisted columns and wire fields with explicit units (`_cents`, `_ms`, `_bytes`) where ambiguity can cause silent corruption. Record explicit causal foreign keys at write time rather than parsing human-readable strings downstream, and handle late-arriving async events so deleted or terminated entities cannot resurrect.
 - **Runtime failure and transaction semantics:** Never perform external HTTP, object-storage, or AI calls inside a database transaction (prepare inputs before, trigger after commit, or write a Transactional Outbox row). Enforce retry and consumer idempotency via unique keys or conditional state updates, classify errors once at the boundary into separated machine code / user copy / action without masking 5xx faults as 4xx, and fail fast on unknown persisted or wire enum values.
-- **Optional helpers:** If `airlock` (release & Expand-and-Contract gate), `sonar` (cross-consumer impact scan), or `keel` (mechanical guardrails) are installed in the current environment, use them alongside this principle when evolving schemas or boundaries.
+- **Contract change:** Check affected consumers, deployment order and rollback. Apply `airlock` to releases. Keep standalone diagnostics opt-in.
