@@ -5,7 +5,7 @@
 //   2. All templates compile cleanly with Go stdlib only;
 //   3. Zero tests silently `t.Skip` (proving non-empty configuration activation);
 //   4. Every guard template's `DetectsPlantedViolation` self-test executes and PASSES.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -105,17 +105,7 @@ if (isMainModule()) {
       for (const m of content.matchAll(/^func\s+(Test\w*DetectsPlanted\w*)\s*\(/gm)) {
         declaredPlantedByGuard.get(guardKey).push(m[1]);
       }
-      // Configure module path & table ownership so zero tests skip
-      if (tmpl === 'module_boundary_test.go.tmpl') {
-        content = content.replace(
-          /modulePrefix\s*=\s*"[^"]*"/,
-          'modulePrefix  = "example.com/sample/internal/"'
-        );
-        content = content.replace(
-          /var registeredTopLevelDirs = map\[string\]bool\{[\s\S]*?\n\}/,
-          `var registeredTopLevelDirs = map[string]bool{\n\t"archtest": true,\n\t"orders":   true,\n\t"shared":   true,\n}`
-        );
-      }
+      // Configure table ownership so zero tests skip (module_boundary_test derives its own module path via reflect)
       if (tmpl === 'table_ownership_test.go.tmpl') {
         content = content.replace(
           /var tableOwners = map\[string\]string\{[\s\S]*?\n\}/,
@@ -150,8 +140,20 @@ if (isMainModule()) {
       }
     }
 
+    // A synthetic edge list cannot prove that the installed scanner sees actual imports.
+    fs.mkdirSync(path.join(tmpMod, 'internal/billing/store'), { recursive: true });
+    fs.writeFileSync(path.join(tmpMod, 'internal/billing/store/store.go'), 'package store\n');
+    fs.writeFileSync(path.join(tmpMod, 'internal/orders/bad.go'),
+      'package orders\nimport _ "example.com/sample/internal/billing/store"\n');
+    const probe = spawnSync('go', ['test', '-count=1', '-run', '^TestModuleBoundariesAndCycles$', './internal/archtest'], {
+      cwd: tmpMod, encoding: 'utf8',
+    });
+    if (probe.status !== 1 || !probe.stdout.includes('internal/orders/bad.go -> internal/billing/store')) {
+      throw new Error(`Installed guard missed a private import: ${probe.stdout} ${probe.stderr}`);
+    }
+
     console.log(
-      `Go L2 template self-verification PASSED (${templates.length} template files, ${guardTemplates.length} guard templates, max <= ${MAX_TEMPLATE_LINES} lines, ${passedTests.length} tests passed, ${expectedPlanted.length} planted-violation proofs passed, 0 skipped).`
+      `Go L2 template self-verification PASSED (${templates.length} template files, ${guardTemplates.length} guard templates, max <= ${MAX_TEMPLATE_LINES} lines, ${passedTests.length} tests passed, ${expectedPlanted.length} planted-violation proofs passed, private import blocked, 0 skipped).`
     );
   } finally {
     fs.rmSync(tmpMod, { recursive: true, force: true });
