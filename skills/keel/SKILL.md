@@ -1,7 +1,6 @@
 ---
 name: keel
-disable-model-invocation: true
-description: "Manual ONLY (/keel). Repository architecture diagnostic & native L1-L3 guardrail installer: runs existing gates & language Base drift scripts first, audits hotspot code with file:line evidence."
+description: "Audit repo architecture, drift and missing safeguards."
 ---
 
 # keel
@@ -16,7 +15,7 @@ Load the operator's **Engineering Governance Standard Card** (and matching langu
 - **`D3` Cross-Layer Contracts:** Single key/value source of truth across DB/backend/client enums, **zero silent fallback for unknown enum values**, unified timezone & explicit unit suffixes (`_cents`/`_ms`), and `Expand-and-Contract` schema/API evolution (`D3-CONTRACT`).
 - **`D4` Guardrail & Verification Health:** Active PR CI running the exact local gates across all submodules (fail-closed on tool error), planted-violation proof for custom checks, real producer-to-consumer `L3` runtime/integration verification (no fake-aligned mocks), justified lint suppressions, zero-ratchet on new/pre-launch repos, shrink-only ratchets on live legacy repos (`D4-GUARD`).
 - **`D5` Security & Supply Chain:** Boundary `Parse, Don't Validate`, zero hardcoded secrets, pinned lockfiles (`D5-SEC`).
-- **`D6` Ops, Lean Engineering Docs & GC:** Graceful shutdown, fast rollback, periodic dead-code/flag GC, and zero internal prose bloat—keep only concise AI maps (`AGENTS.md` `<=100L`), project judgment skills (`.agents/skills/{design-principles,project-goals,empirical-research}`), workflow-bound contracts (`DESIGN.md`, generated checklists), machine-parsed registers, non-obvious negative-constraint ADRs, alert/DR runbooks, OSS license attributions, and (on public open-source repos only) Diataxis external adopter docs with zero private business leaks (`D6-OPS`).
+- **`D6` Ops, Lean Engineering Docs & GC:** Graceful shutdown, fast rollback, periodic dead-code/flag GC, and zero internal prose bloat—keep only concise AI maps (`AGENTS.md`), project judgment skills that cover goals, trade-offs and evidence (where present), workflow-bound contracts (`DESIGN.md`, generated checklists), machine-parsed registers, non-obvious negative-constraint ADRs, alert/DR runbooks, OSS license attributions, and (on public open-source repos only) Diataxis external adopter docs with zero private business leaks (`D6-OPS`).
 
 ## Workflow
 

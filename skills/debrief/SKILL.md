@@ -1,7 +1,6 @@
 ---
 name: debrief
-disable-model-invocation: true
-description: "Manual ONLY (/debrief). Turn a session or concept into a systematic lesson grounded in verified primary standards: core mechanism downward, system context upward, neighboring concepts laterally."
+description: "Teach a topic or lessons from a session."
 ---
 
 # Debrief

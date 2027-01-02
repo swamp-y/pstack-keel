@@ -1,12 +1,13 @@
 ---
 name: script-it
-disable-model-invocation: true
-description: "Manual ONLY (/script-it). Turn a repeated manual procedure into an idempotent, dry-run-safe, zero-dependency script, prove it with isolated tests, and replace manual prose with one command."
+description: "Automate repeated manual steps. Dry-run and tests."
 ---
 
 # Script It
 
 Convert repeated manual toil into one deterministic, self-verifying command—not another prose checklist.
+
+If repetition is incidental, finish the requested task and suggest automation once. Only create a script, tests or docs when automation is in scope.
 
 1. **Fast exit (`<= 8` lines, write nothing)** when the task is genuinely one-off, every step requires human judgment (keep a short checklist), or an existing repo script already covers `>= 70%` of the flow (extend it instead of duplicating).
 2. **Trace real history & partition (`Machine` vs. `Human`).** Read the actual prior run (conversation, runbook, or shell history—never reconstruct from memory) and split steps:

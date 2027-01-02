@@ -1,6 +1,6 @@
 ---
 name: principle-service-architecture
-description: "Backend ownership, contracts, transactions, retries, async work, outbound calls and compatibility."
+description: "Service ownership, contracts, transactions, retries, async."
 user-invocable: false
 ---
 

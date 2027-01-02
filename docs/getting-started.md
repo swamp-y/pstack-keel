@@ -69,7 +69,7 @@ npx skills add -g swamp-y/pstack-keel --skill sonar
 npx skills add -g swamp-y/pstack-keel --skill lighthouse
 ```
 
-### Option B: Install the Full Pack (All 19 Skills + 3 Playbooks + `engineering.md` + `doc-refs.mjs`)
+### Option B: Install the Full Pack (All 21 Skills + 3 Playbooks + `doc-refs.mjs`)
 
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
@@ -78,7 +78,7 @@ cd pstack-keel
 # 1. Preview exact links and detect any name conflicts before touching disk
 node scripts/install.mjs --target all --dry-run
 
-# 2. Install all 19 skills, 3 playbooks, engineering.md & scripts/doc-refs.mjs
+# 2. Install all 21 skills, 3 playbooks & scripts/doc-refs.mjs
 node scripts/install.mjs --target all
 ```
 
@@ -86,15 +86,14 @@ node scripts/install.mjs --target all
 
 | Destination | Installed Content | Used By |
 | --- | --- | --- |
-| `~/.agents/skills/<skill>` | All 19 skills | Codex (natively), OpenCode, OMP, shared Agent Skills tools |
-| `~/.claude/skills/<skill>` | All 19 skills (when `~/.claude` exists) | Claude Code |
-| `~/.gemini/config/skills/<skill>` | All 19 skills (when `~/.gemini/config` exists) | Antigravity |
-| `~/.agents/playbooks/*.md` | All 3 playbooks (`discuss-first`, `feature-guidance`, `review-gate`) | Discovered by `pstack`'s `poteto-mode` across harnesses |
-| `~/.agents/engineering.md` | Shared engineering decision & recovery table | Referenced by `feature-guidance.md` and `review-gate.md` |
+| `~/.agents/skills/<skill>` | All 21 skills | Codex (natively), OpenCode, OMP, shared Agent Skills tools, and relative links in `craft-feature.md` |
+| `~/.claude/skills/<skill>` | All 21 skills (when `~/.claude` exists) | Claude Code |
+| `~/.gemini/config/skills/<skill>` | All 21 skills (when `~/.gemini/config` exists) | Antigravity |
+| `~/.agents/playbooks/*.md` | All 3 playbooks (`craft-feature`, `discuss-first`, `review-gate`) | Discovered by `pstack`'s `poteto-mode` across harnesses |
 | `~/.agents/scripts/doc-refs.mjs` | Broken-link & stale-doc scanner | Used by `curate`, `keel`, and standalone CLI runs |
 
 > [!NOTE]
-> **Avoiding duplicate loading in Codex:** Codex natively reads `~/.agents/skills/`. Linking both `~/.agents/skills/` and `~/.codex/skills/` would load each skill twice, so `--target all` intentionally skips `~/.codex/skills/`. Pass `--target codex` explicitly if you want to install **only** into `~/.codex/skills/`.
+> **Playbook relative links & Codex duplicate loading:** `craft-feature.md` sits in `~/.agents/playbooks/` and references sibling `../skills/*` under `~/.agents/skills/`, so `--target all` (or `--target agents`) keeps those links resolved. Codex natively reads `~/.agents/skills/`, so `--target all` intentionally skips `~/.codex/skills/` to avoid loading each skill twice; pass `--target codex` explicitly only if you want to install **only** into `~/.codex/skills/`. When upgrading from older `pstack-keel` releases, `install.mjs` automatically prunes retired `pstack-keel`-owned symlinks or unmodified copies (`engineering.md`, `feature-guidance.md`) without touching unmanaged local files.
 
 ### Conflict Safety & Installer Flags
 
@@ -121,7 +120,7 @@ node scripts/install.mjs --target all
 
 | Companion Skill | Complementary Role | Source & Global Install Command |
 | --- | --- | --- |
-| **`ce-simplify-code`** | Optional pre-review code simplification pass alongside `engineering.md` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) · `npx skills add -g EveryInc/compound-engineering-plugin --skill ce-simplify-code` |
+| **`ce-simplify-code`** | Optional pre-review code simplification pass alongside `review-gate` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) · `npx skills add -g EveryInc/compound-engineering-plugin --skill ce-simplify-code` |
 | **`impeccable`** | Live browser UI/UX critique alongside `pr-review` R7 & `folio` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) · `npx skills add -g pbakaus/impeccable` |
 | **`codebase-design` & `domain-modeling`** | Deep-module vocabulary & ADR/glossary helpers | [mattpocock/skills](https://github.com/mattpocock/skills) · `npx skills add -g mattpocock/skills --skill codebase-design --skill domain-modeling` |
 | **`module-boundaries`** | Evaluating merge-vs-split module boundaries | [codybrom/clairvoyance](https://github.com/codybrom/clairvoyance) · `npx skills add -g codybrom/clairvoyance --skill module-boundaries` |

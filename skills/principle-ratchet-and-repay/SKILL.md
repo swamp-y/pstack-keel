@@ -1,6 +1,6 @@
 ---
 name: principle-ratchet-and-repay
-description: "Legacy/anti-pattern code: zero ratchet on new, shrink-only on legacy, bounded local debt repayment in hotspots, separate prep refactors."
+description: "Prevent new debt and shrink legacy violations."
 user-invocable: false
 ---
 

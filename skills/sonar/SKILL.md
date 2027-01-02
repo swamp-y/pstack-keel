@@ -1,7 +1,6 @@
 ---
 name: sonar
-disable-model-invocation: true
-description: "Manual ONLY (/sonar). Read-only pre-change impact & unification radar: checks premise, maps vertical co-changes/lifecycle, horizontal sibling capabilities, rolling-deploy constraints, and chassis ceilings."
+description: "Before-change impact analysis: trace callers and Git co-changes."
 ---
 
 # Sonar

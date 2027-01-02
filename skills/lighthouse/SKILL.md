@@ -1,7 +1,6 @@
 ---
 name: lighthouse
-disable-model-invocation: true
-description: "Manual ONLY (/lighthouse). Anti-sycophancy technical referee & context-calibrated standard checker: establish verified industry standard, weigh 5 decision drivers, detect drift."
+description: "Check design choices against standards and constraints."
 ---
 
 # Lighthouse

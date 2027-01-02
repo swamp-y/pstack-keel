@@ -144,7 +144,6 @@ for (const file of allRepoFiles) {
   const rel = path.relative(repoRoot, file).replace(/\\/g, '/');
   if (/\.(?:png|jpe?g|webp|gif|ico|pdf|zip)$/i.test(rel)) continue;
   const inPortableContent =
-    rel === 'engineering.md' ||
     rel.startsWith('skills/') ||
     rel.startsWith('playbooks/') ||
     rel.startsWith('bases/');
@@ -170,7 +169,7 @@ for (const file of allRepoFiles) {
 
 // 3. Relative Markdown link check + explicit script path verification across all docs, skills & playbooks.
 const docFiles = [
-  ...['README.md', 'README.zh-CN.md', 'SECURITY.md', 'ACKNOWLEDGMENTS.md', 'engineering.md']
+  ...['README.md', 'README.zh-CN.md', 'SECURITY.md', 'ACKNOWLEDGMENTS.md']
     .map((f) => path.join(repoRoot, f))
     .filter((f) => fs.existsSync(f)),
   ...walkFiles(path.join(repoRoot, 'docs')).filter((f) => f.endsWith('.md')),
@@ -231,27 +230,37 @@ try {
   fs.mkdirSync(path.join(tmpHome, '.codex'), { recursive: true });
   fs.mkdirSync(path.join(tmpHome, '.gemini', 'config'), { recursive: true });
 
-  // Plant a foreign symlink named "ship", a foreign real directory named "teardown", and a foreign engineering.md
+  // Plant a foreign symlink named "ship", a foreign real directory named "teardown",
+  // a foreign unmanaged engineering.md, plus retired pstack-keel-owned dangling symlinks
   const foreignShipSrc = path.join(foreignDir, 'my-other-ship');
   fs.mkdirSync(foreignShipSrc, { recursive: true });
   fs.writeFileSync(path.join(foreignShipSrc, 'SKILL.md'), 'foreign ship\n');
   fs.mkdirSync(path.join(tmpHome, '.agents', 'skills'), { recursive: true });
+  fs.mkdirSync(path.join(tmpHome, '.agents', 'playbooks'), { recursive: true });
   fs.symlinkSync(foreignShipSrc, path.join(tmpHome, '.agents', 'skills', 'ship'));
   fs.mkdirSync(path.join(tmpHome, '.agents', 'skills', 'teardown'), { recursive: true });
   fs.writeFileSync(path.join(tmpHome, '.agents', 'skills', 'teardown', 'SKILL.md'), 'custom local teardown\n');
   fs.writeFileSync(path.join(tmpHome, '.agents', 'engineering.md'), 'custom local engineering\n');
+  fs.symlinkSync(
+    path.join(repoRoot, 'playbooks', 'feature-guidance.md'),
+    path.join(tmpHome, '.agents', 'playbooks', 'feature-guidance.md')
+  );
 
-  // Dry-run must report conflicts without mutating disk
+  // Dry-run must report only real conflicts (ship + teardown), plan pruning retired feature-guidance symlink, and leave disk untouched
   const dryOut = execFileSync(
     process.execPath,
     [path.join(scriptsDir, 'install.mjs'), '--target', 'all', '--dry-run', '--home', tmpHome],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
   );
-  if (!/conflicts=3/.test(dryOut)) {
-    throw new Error(`Dry-run failed to detect planted conflicts: ${dryOut}`);
+  if (!/conflicts=2/.test(dryOut) || !/pruned=1/.test(dryOut)) {
+    throw new Error(`Dry-run failed to detect planted conflicts or retired symlink cleanup: ${dryOut}`);
+  }
+  if (!fs.lstatSync(path.join(tmpHome, '.agents', 'playbooks', 'feature-guidance.md')).isSymbolicLink()) {
+    throw new Error('Dry-run mutated disk by removing retired feature-guidance.md symlink');
   }
 
-  // Real --target all install must preserve foreign ship symlink, foreign teardown directory, and foreign engineering.md
+  // Real --target all install must preserve foreign ship symlink, foreign teardown directory, and foreign engineering.md,
+  // while pruning the retired pstack-keel feature-guidance.md symlink
   execFileSync(process.execPath, [path.join(scriptsDir, 'install.mjs'), '--target', 'all', '--home', tmpHome], {
     stdio: 'pipe',
   });
@@ -262,19 +271,38 @@ try {
     throw new Error('Installer overwrote a foreign real directory without --force');
   }
   if (fs.readFileSync(path.join(tmpHome, '.agents', 'engineering.md'), 'utf8') !== 'custom local engineering\n') {
-    throw new Error('Installer overwrote a foreign engineering.md without --force');
+    throw new Error('Installer touched an unmanaged foreign engineering.md');
+  }
+  try {
+    fs.lstatSync(path.join(tmpHome, '.agents', 'playbooks', 'feature-guidance.md'));
+    throw new Error('Installer failed to prune retired pstack-keel feature-guidance.md symlink');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
   }
   for (const checkPath of [
     path.join(tmpHome, '.agents', 'skills', 'keel', 'SKILL.md'),
     path.join(tmpHome, '.claude', 'skills', 'pr-review', 'SKILL.md'),
     path.join(tmpHome, '.gemini', 'config', 'skills', 'lighthouse', 'SKILL.md'),
-    path.join(tmpHome, '.agents', 'playbooks', 'feature-guidance.md'),
+    path.join(tmpHome, '.agents', 'playbooks', 'craft-feature.md'),
+    path.join(tmpHome, '.agents', 'playbooks', 'review-gate.md'),
+    path.join(tmpHome, '.agents', 'playbooks', 'discuss-first.md'),
     path.join(tmpHome, '.agents', 'scripts', 'doc-refs.mjs'),
     path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'),
     path.join(tmpHome, '.gemini', 'config', 'scripts', 'doc-refs.mjs'),
   ]) {
     if (!fs.existsSync(checkPath)) {
       throw new Error(`Installer smoke test missing expected path: ${checkPath}`);
+    }
+  }
+  // Verify craft-feature.md's relative links resolve cleanly in the installed ~/.agents layout
+  const installedCraft = path.join(tmpHome, '.agents', 'playbooks', 'craft-feature.md');
+  const craftBody = fs.readFileSync(installedCraft, 'utf8');
+  for (const m of craftBody.matchAll(linkRe)) {
+    const href = m[1];
+    if (/^(https?:|mailto:|#|<)/.test(href)) continue;
+    const targetPath = path.resolve(path.dirname(installedCraft), href);
+    if (!fs.existsSync(targetPath)) {
+      throw new Error(`Installed craft-feature.md has unresolved relative link: ${href}`);
     }
   }
   if (fs.existsSync(path.join(tmpHome, '.codex', 'skills', 'sonar'))) {
@@ -350,24 +378,97 @@ try {
     throw new Error('Uninstaller deleted foreign engineering.md');
   }
 
-  // Clean single-harness --target claude install must install playbooks' ../engineering.md & claude's ../../scripts/doc-refs.mjs
+  // Clean single-harness --target claude install must install playbooks & claude's ../../scripts/doc-refs.mjs,
+  // warn when ~/.agents/skills exists without pstack-keel skills, prune retired pstack-keel-owned symlink/unmodified copy,
+  // and preserve locally modified retired copies unless --force is passed
   fs.rmSync(path.join(tmpHome, '.agents', 'engineering.md'), { force: true });
-  execFileSync(process.execPath, [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--home', tmpHome], {
-    stdio: 'pipe',
-  });
-  if (!fs.existsSync(path.join(tmpHome, '.agents', 'engineering.md'))) {
-    throw new Error('Single-harness --target claude install failed to install ../engineering.md alongside playbooks');
+  fs.symlinkSync(path.join(repoRoot, 'engineering.md'), path.join(tmpHome, '.agents', 'engineering.md'));
+  const claudeOut = execFileSync(
+    process.execPath,
+    [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--home', tmpHome],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  if (!/craft-feature\.md links sibling/.test(claudeOut)) {
+    throw new Error(`Single-harness --target claude failed to warn about missing ~/.agents/skills: ${claudeOut}`);
+  }
+  try {
+    fs.lstatSync(path.join(tmpHome, '.agents', 'engineering.md'));
+    throw new Error('Single-harness --target claude install failed to prune retired engineering.md symlink');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  if (!fs.existsSync(path.join(tmpHome, '.agents', 'playbooks', 'craft-feature.md'))) {
+    throw new Error('Single-harness --target claude install failed to install playbooks/craft-feature.md');
   }
   if (!fs.existsSync(path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'))) {
     throw new Error('Single-harness --target claude install failed to install ../../scripts/doc-refs.mjs');
   }
+
+  // Test pruneRetired on manifest-tracked --copy entries (unmodified removed, locally modified protected until --force)
+  const retiredCopyPath = path.join(tmpHome, '.agents', 'engineering.md');
+  const retiredManifestPath = path.join(tmpHome, '.agents', '.pstack-keel-manifest.json');
+  const unmodifiedBody = 'retired managed copy\n';
+  fs.writeFileSync(retiredCopyPath, unmodifiedBody);
+  const crypto = await import('node:crypto');
+  const unmodifiedHash = crypto.createHash('sha256').update(unmodifiedBody).digest('hex');
+  fs.writeFileSync(
+    retiredManifestPath,
+    JSON.stringify(
+      {
+        managedBy: 'pstack-keel',
+        entries: {
+          'engineering.md': { mode: 'copy', source: path.join(repoRoot, 'engineering.md'), files: { '.': `file:${unmodifiedHash}` } },
+        },
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  execFileSync(process.execPath, [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--home', tmpHome], {
+    stdio: 'pipe',
+  });
+  if (fs.existsSync(retiredCopyPath) || fs.existsSync(retiredManifestPath)) {
+    throw new Error('pruneRetired failed to remove unmodified retired --copy entry and empty manifest');
+  }
+
+  fs.writeFileSync(retiredCopyPath, 'locally edited retired copy\n');
+  fs.writeFileSync(
+    retiredManifestPath,
+    JSON.stringify(
+      {
+        managedBy: 'pstack-keel',
+        entries: {
+          'engineering.md': { mode: 'copy', source: path.join(repoRoot, 'engineering.md'), files: { '.': `file:${unmodifiedHash}` } },
+        },
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  const modOut = execFileSync(
+    process.execPath,
+    [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--home', tmpHome],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  if (!/conflicts=1/.test(modOut) || !fs.existsSync(retiredCopyPath)) {
+    throw new Error(`pruneRetired failed to protect locally modified retired --copy entry: ${modOut}`);
+  }
+  execFileSync(
+    process.execPath,
+    [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--force', '--home', tmpHome],
+    { stdio: 'pipe' }
+  );
+  if (fs.existsSync(retiredCopyPath) || fs.existsSync(retiredManifestPath)) {
+    throw new Error('pruneRetired with --force failed to remove locally modified retired --copy entry');
+  }
+
   execFileSync(
     process.execPath,
     [path.join(scriptsDir, 'install.mjs'), '--target', 'claude', '--uninstall', '--home', tmpHome],
     { stdio: 'pipe' }
   );
-  if (fs.existsSync(path.join(tmpHome, '.agents', 'engineering.md'))) {
-    throw new Error('Clean --target claude uninstall left engineering.md behind');
+  if (fs.existsSync(path.join(tmpHome, '.agents', 'playbooks', 'craft-feature.md'))) {
+    throw new Error('Clean --target claude uninstall left craft-feature.md behind');
   }
   if (fs.existsSync(path.join(tmpHome, '.claude', 'scripts', 'doc-refs.mjs'))) {
     throw new Error('Clean --target claude uninstall left claude scripts/doc-refs.mjs behind');

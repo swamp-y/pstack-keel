@@ -1,6 +1,6 @@
 ---
 name: pr-review
-description: "PR/MR review: correctness, security, UI, tests, architecture, simplicity, co-change and user impact."
+description: "PR/MR diff review: risks, tests, user impact."
 ---
 
 # pr-review

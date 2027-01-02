@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -15,14 +16,8 @@ import (
 )
 
 // Template: D1-BOUND Module Boundary, Top-Level Directory Registry & Cycle Guard (stdlib only).
-// Copy into internal/archtest/module_boundary_test.go and set moduleImportPrefix + registeredNonDomainDirs.
-
-const (
-	// TODO: replace with `<go-module-path>/internal/`
-	moduleImportPrefix = "example.com/project/internal/"
-	// Relative path from this test package directory to the Go module root.
-	moduleRootRel = "../.."
-)
+// Copy into internal/archtest/module_boundary_test.go and set registeredNonDomainDirs.
+const moduleRootRel = "../.."
 
 // Every non-domain technical directory under internal/ must be explicitly registered here.
 // Any other internal/<dir> is treated as a domain module (preventing unmonitored glue blind spots).
@@ -143,6 +138,12 @@ func canReachModule(adj map[string]map[string]bool, cur, target string, visited 
 }
 
 func collectInternalImports(moduleRoot string) ([]moduleImportEdge, []string, error) {
+	// Derive the real import prefix even after a module rename.
+	moduleImportPrefix, ok := strings.CutSuffix(reflect.TypeFor[moduleImportEdge]().PkgPath(), "/archtest")
+	if !ok || !strings.HasSuffix(moduleImportPrefix, "/internal") {
+		return nil, nil, fmt.Errorf("install module boundary tests in internal/archtest")
+	}
+	moduleImportPrefix += "/"
 	internalDir := filepath.Join(moduleRoot, "internal")
 	entries, err := os.ReadDir(internalDir)
 	if err != nil {

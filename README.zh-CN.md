@@ -4,7 +4,7 @@
 
 **让 AI 编程助手在动手前查清影响，在做决定时验证依据，在交付前发现遗漏。**
 
-[![通用技能](https://img.shields.io/badge/通用技能-19_个_Skill-0ea5e9?style=flat-square)](./docs/skills-guide.md)
+[![通用技能](https://img.shields.io/badge/通用技能-21_个_Skill-0ea5e9?style=flat-square)](./docs/skills-guide.md)
 [![工作流](https://img.shields.io/badge/工作流-3_个_Playbook-14b8a6?style=flat-square)](./docs/skills-guide.md#3-all-3-playbooks-agentsplaybooks)
 [![Node](https://img.shields.io/badge/Node-%3E%3D20-339933?style=flat-square)](./docs/getting-started.md)
 [![开源协议](https://img.shields.io/badge/开源协议-MIT-eab308?style=flat-square)](./LICENSE)
@@ -14,7 +14,7 @@
 
 </div>
 
-19 个可组合的工程技能、3 个工作流 Playbook、可移植的 [`engineering.md`](./engineering.md) 决策路由表、[`scripts/doc-refs.mjs`](./scripts/doc-refs.mjs) 文档引用检查脚本，以及可选的 Go L2 护栏范本（`bases/go/` 含 9 个 AST 守卫模板 + 多模块 `bases/check-all-drift.mjs`），覆盖改动影响分析、技术决策校准、多视角代码审查、仓库治理与跨版本发布。核心技能可独立用于支持 Agent Skills 的客户端，也可直接组合接入 [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) / [`pstack-claude`](https://github.com/michael-denyer/pstack-claude) 工作流。
+21 个可组合的工程技能、3 个工作流 Playbook、[`scripts/doc-refs.mjs`](./scripts/doc-refs.mjs) 文档引用检查脚本，以及可选的 Go L2 护栏范本（`bases/go/` 含 9 个 AST 守卫模板 + 多模块 `bases/check-all-drift.mjs`），覆盖改动影响分析、技术决策校准、多视角代码审查、仓库治理、Agent 运行环境与 `pstack` 真实会话体检以及跨版本发布。核心技能可独立用于支持 Agent Skills 的客户端，也可直接组合接入 [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) / [`pstack-claude`](https://github.com/michael-denyer/pstack-claude) 工作流。
 
 ---
 
@@ -39,7 +39,7 @@
 | **[`airlock`](./skills/airlock/SKILL.md)** | 通过 `airlock.mjs` 守护版本发布单，默认滚动发布 / 显式解锁停机、追踪跨版本 Expand-and-Contract 清理债并核查迁移变更。 |
 | **[`transplant`](./skills/transplant/SKILL.md)** | 从旧项目提取不含旧结构的行为档案（`KEEP`/`ADAPT`/`DROP`），再在新上下文按目标项目底座原生重写，避免把旧债一起抄过来。 |
 
-查看全部 19 个技能（8 个自动/后台工程判断与工作流入口 + 11 个显式手动技能）与 3 个 Playbook：前往 **[技能使用手册](./docs/skills-guide.md)**（另含 `curate`、`converge`、`ship`、`script-it`、`debrief`、`folio` 及 5 个后台原则）。
+查看全部 21 个技能（16 个按意图自动发现的工程与工作流技能 + 5 个后台原则）与 3 个 Playbook：前往 **[技能使用手册](./docs/skills-guide.md)**（另含 `harness-checkup`、`pstack-checkup`、`curate`、`converge`、`ship`、`script-it`、`debrief`、`folio` 及 5 个后台原则）。
 
 ---
 
@@ -47,7 +47,7 @@
 
 ```mermaid
 flowchart LR
-    A["1. 改前勘察与校准<br/>sonar · lighthouse<br/>teardown · spark · discuss-first"] --> B["2. 内环编码 (pstack)<br/>poteto-mode · feature-guidance<br/>architect · tdd · arena"]
+    A["1. 改前勘察与校准<br/>sonar · lighthouse<br/>teardown · spark · discuss-first"] --> B["2. 内环编码与核心功能交付<br/>poteto-mode · craft-feature<br/>architect · tdd · arena"]
     B --> C["3. 多视角审查与三契约验收<br/>review-gate -> pr-review R1-R8<br/>PRODUCT / DESIGN / REVIEW"]
     C --> D["4. 受控发布与交付<br/>airlock · ship"]
     E["仓库龙骨与机械护栏<br/>keel · curate · doc-refs · bases/go"] -. "L1-L3 机械防线" .-> B
@@ -93,7 +93,7 @@ npx skills add -g swamp-y/pstack-keel --skill sonar
 npx skills add -g swamp-y/pstack-keel --skill lighthouse
 ```
 
-**或完整安装全部 19 个技能 + 3 个 Playbook + `engineering.md` + `doc-refs.mjs`（带同名冲突保护与干净卸载）：**
+**或完整安装全部 21 个技能 + 3 个 Playbook + `doc-refs.mjs`（带同名冲突保护与干净卸载）：**
 
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
@@ -102,7 +102,7 @@ cd pstack-keel
 # 预览将要创建的链接与同名冲突（不修改磁盘）
 node scripts/install.mjs --target all --dry-run
 
-# 安装全部 19 个技能、3 个 Playbook、engineering.md 与 doc-refs.mjs（默认跳过已有陌生同名项，不静默覆盖）
+# 安装全部 21 个技能、3 个 Playbook 与 doc-refs.mjs（默认跳过已有陌生同名项，不静默覆盖）
 node scripts/install.mjs --target all
 ```
 

@@ -9,4 +9,4 @@ Settle open product, architecture, or scope decisions with the operator before c
 
 ## Changes
 
-- **After** "Settle open questions by prototype before you write" read the relevant source and prototype evidence, then settle remaining "Ask" decisions in breadth-first rounds (`Q1..Qn`, at most 4 questions per round, each carrying a concrete recommendation first). Skip when the operator says to proceed directly. Record confirmed rulings inside the plan file without creating extra tracked files.
+- **After** "Settle open questions by prototype before you write" read the relevant source and prototype evidence, then settle remaining "Ask" decisions in breadth-first rounds (`Q1..Qn`, at most 4 questions per round, each carrying a concrete recommendation first). **Stop point:** When open "Ask" questions remain, stop after presenting `Q1..Qn` and wait for the operator's ruling before finalizing downstream plan steps. Skip when the operator says to proceed directly. Record confirmed rulings inside the plan file without creating extra tracked files.
