@@ -33,6 +33,7 @@ flowchart TB
 | Repository architecture health & docs | `correct`, `no-prose` | `keel`, `curate`, `scripts/doc-refs.mjs`, `bases/check-all-drift.mjs` + `bases/go/` |
 | Pre-commit & PR/MR review | `interrogate`, `thermos`, `opening-a-pr` | `review-gate` (extends `opening-a-pr`) + self-contained `pr-review` (`R1–R8`) |
 | Safe releases & delivery | `babysit`, `make-pr-easy-to-review` | `airlock` (Expand-and-Contract) + `ship` |
+| Runtime harness & `pstack` execution health | `setup-pstack` (model override setup) | `harness-checkup` (config vs session loading) + `pstack-checkup` (5-link execution discipline & bilingual HTML reports) |
 
 ### Disambiguating Neighboring Skills (When Both Are Installed)
 

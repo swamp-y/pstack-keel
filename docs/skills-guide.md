@@ -1,8 +1,8 @@
 # Skills & Playbooks Handbook
 
 > [!TIP]
-> **How skills activate across harnesses:** The 19 portable skills in this pack use three distinct activation paths rather than one magic background mechanism:
-> 1. **Intent-discovered & user-invocable skills (14 skills):** `sonar`, `lighthouse`, `teardown`, `spark`, `keel`, `pr-review`, `airlock`, `curate`, `ship`, `transplant`, `converge`, `script-it`, `debrief`, `folio` — discoverable automatically by model intent and directly invocable by name or slash command (side-effectful skills like `ship`, `airlock`, and `script-it` still enforce explicit authorization boundaries).
+> **How skills activate across harnesses:** The 21 portable skills in this pack use three distinct activation paths rather than one magic background mechanism:
+> 1. **Intent-discovered & user-invocable skills (16 skills):** `sonar`, `lighthouse`, `teardown`, `spark`, `keel`, `pr-review`, `airlock`, `curate`, `ship`, `transplant`, `converge`, `script-it`, `debrief`, `folio`, `harness-checkup`, `pstack-checkup` — discoverable automatically by model intent and directly invocable by name or slash command (side-effectful skills like `ship`, `airlock`, and `script-it` still enforce explicit authorization boundaries).
 > 2. **Passive engineering principles (`user-invocable: false`, 5 skills):** `principle-*` — kept out of slash menus and loaded by harnesses from context or directly by `craft-feature` (automatic activation depends on the harness).
 > 3. **Playbook orchestration (`craft-feature`, `review-gate`, `discuss-first`) & deterministic CLI scripts:** standalone high-bar feature delivery (`craft-feature`), `pstack` playbook extensions (`review-gate`, `discuss-first`), and runnable helper scripts under `scripts/` and `skills/*/scripts/`.
 
@@ -28,14 +28,16 @@
 | Organize or maintain docs, wikis, or notes & check broken links | `curate` + `scripts/doc-refs.mjs` | Reader-first doc/wiki curation plus deterministic broken-link & stale-reference scanning (`doc-refs.mjs`) |
 | Learn a concept or postmortem systematically | `/debrief` | First-principles downward mechanism + upward system context + lateral neighbors |
 | Turn a repeated manual checklist into a deterministic script | `/script-it` | Idempotent, `--dry-run`-safe CLI script with test replacing manual prose steps |
+| Audit whether harnesses really loaded your skills, rules, hooks & MCP | `/harness-checkup` | Correlates recent real sessions against local config & opens a bilingual (`EN / ZH`) offline HTML report |
+| Audit whether `pstack` routing, playbooks & `worker.md` actually ran | `/pstack-checkup` | Traces 5 runtime links across recent sessions & opens a bilingual (`EN / ZH`) offline HTML report |
 
 ---
 
-## 2. All 19 Skills & Bundled Helper Scripts
+## 2. All 21 Skills & Bundled Helper Scripts
 
-### A. Intent-Discovered Engineering & Workflow Skills (14 Skills)
+### A. Intent-Discovered Engineering & Workflow Skills (16 Skills)
 
-All 14 skills can be discovered automatically from natural-language intent or invoked directly by slash/name:
+All 16 skills can be discovered automatically from natural-language intent or invoked directly by slash/name:
 
 | Skill | Bundled Scripts & Prerequisites | Notes |
 | --- | --- | --- |
@@ -53,6 +55,8 @@ All 14 skills can be discovered automatically from natural-language intent or in
 | **`script-it`** | — | Converts repeated manual steps into an idempotent, `--dry-run`-safe tested script (only creates scripts when automation is in scope) |
 | **`debrief`** | — | Systematic beginner-friendly deep dive grounded in verified primary standards |
 | **`folio`** | `skills/folio/scripts/verify.mjs` | Generates one offline self-contained HTML explainer (`verify.mjs` performs static checks; inspect visually in a browser for layout/a11y) |
+| **`harness-checkup`** | `skills/harness-checkup/scripts/scan.mjs`, `render-report.mjs` | Read-only. Audits active harness config vs recent sessions (actual read tool calls, evictions, duplicate rules, dead hooks) & auto-opens a bilingual (`EN / ZH`, default English) HTML report |
+| **`pstack-checkup`** | `skills/pstack-checkup/scripts/scan.mjs`, `render-report.mjs` | Read-only. Audits `pstack` hook survival across compactions, `poteto-mode` & repo-skill reads, playbook stop boundaries, `worker.md` subagent handoffs, and proxy-vs-live verification |
 
 ### B. Passive Principles (`user-invocable: false`, 5 Skills)
 
@@ -101,7 +105,7 @@ node bases/check-all-drift.mjs --repo /path/to/repo --json
 | --- | --- | --- |
 | **[`craft-feature.md`](../playbooks/craft-feature.md)** | Standalone (`extends:` empty) | Full end-to-end design and acceptance workflow for core features, cross-app flows, and complex interaction redesigns (routine features stay on `pstack`'s native `feature`). Opens `principle-mental-model-first`, `sonar`, `lighthouse`, and `spark` up front, aligns reuse & acceptance before coding, verifies live behavior, and runs `review-gate` before delivery |
 | **[`review-gate.md`](../playbooks/review-gate.md)** | Extends `opening-a-pr` | Splits strictly into **read-only standalone review** vs. **authorized pre-commit / local acceptance gate** (`pr-review` `R1–R8` + pre-implementation reuse/acceptance criteria + routed repo contracts + `impeccable` optional + live-repro-only blocking, max 2 rounds) |
-| **[`discuss-first.md`](../playbooks/discuss-first.md)** | Extends `multi-phase-plan` | Settles open product/architecture/scope decisions in breadth-first rounds (`Q1..Qn`, `<= 4` per round, each with a recommendation) before locking in a multi-phase plan |
+| **[`discuss-first.md`](../playbooks/discuss-first.md)** | Extends `multi-phase-plan` | Settles open product/architecture/scope decisions in breadth-first rounds (`Q1..Qn`, `<= 4` per round, each with a recommendation, with an explicit `Stop point` while open questions remain) before locking in a multi-phase plan |
 
 ---
 
