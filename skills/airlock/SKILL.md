@@ -1,6 +1,6 @@
 ---
 name: airlock
-description: "Release co-pilot & Expand-and-Contract gate: deploy test/prod, release cut, hotfix, post-release checks (发布生产/发版本/上线/发测试/hotfix/release)."
+description: "Releases, deploys, hotfixes."
 ---
 
 # Airlock

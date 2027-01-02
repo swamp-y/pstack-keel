@@ -1,7 +1,6 @@
 ---
 name: teardown
-disable-model-invocation: true
-description: "Manual ONLY (/teardown). Prior-art research, mature wheel verification (`scripts/stack.mjs`), and exemplar open-source codebase teardown across 5 orthogonal facets with license-checked adoption matrix."
+description: "Prior art, library selection and dependency audits."
 ---
 
 # Teardown

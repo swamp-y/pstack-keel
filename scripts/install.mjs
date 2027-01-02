@@ -329,27 +329,81 @@ function processGroup(destDir, items) {
   }
 }
 
+function pruneRetired(destDir, items) {
+  const manifest = loadManifest(destDir);
+  let manifestDirty = false;
+
+  for (const { src, name } of items) {
+    const dest = path.join(destDir, name);
+    const step = planUninstall(src, dest, manifest, name);
+
+    if (step.action === 'absent' || step.action === 'skip') continue;
+    if (step.action === 'conflict') {
+      stats.conflicts++;
+      console.warn(`[conflict] ${dest}: ${step.reason}`);
+      continue;
+    }
+
+    if (dryRun) {
+      if (step.action === 'remove') {
+        console.log(`[dry-run] remove    ${dest} (${step.mode}) — retired from pstack-keel`);
+        stats.removed++;
+      }
+      continue;
+    }
+
+    if (step.action === 'prune-manifest') {
+      delete manifest.entries[name];
+      manifestDirty = true;
+      continue;
+    }
+
+    if (step.action === 'remove') {
+      fs.rmSync(dest, { recursive: true, force: true });
+      if (manifest.entries[name]) {
+        delete manifest.entries[name];
+        manifestDirty = true;
+      }
+      stats.removed++;
+    }
+  }
+
+  if (!dryRun && manifestDirty) {
+    saveManifest(destDir, manifest);
+  }
+}
+
 const skillItems = skillNames.map((name) => ({ name, src: path.join(srcSkillsDir, name) }));
 const playbookItems = playbookFiles.map((name) => ({ name, src: path.join(srcPlaybooksDir, name) }));
-const engineeringItem = fs.existsSync(path.join(repoRoot, 'engineering.md'))
-  ? [{ name: 'engineering.md', src: path.join(repoRoot, 'engineering.md') }]
-  : [];
 const docRefsItem = fs.existsSync(path.join(scriptsDir, 'doc-refs.mjs'))
   ? [{ name: 'doc-refs.mjs', src: path.join(scriptsDir, 'doc-refs.mjs') }]
   : [];
+const retiredAgentsItems = [{ name: 'engineering.md', src: path.join(repoRoot, 'engineering.md') }];
+const retiredPlaybookItems = [
+  { name: 'feature-guidance.md', src: path.join(srcPlaybooksDir, 'feature-guidance.md') },
+];
 
 for (const t of selectedTargets) {
   processGroup(harnessSkillDirs[t], skillItems);
   processGroup(path.join(path.dirname(harnessSkillDirs[t]), 'scripts'), docRefsItem);
 }
 processGroup(playbooksDest, playbookItems);
-processGroup(agentsRootDest, engineeringItem);
+pruneRetired(agentsRootDest, retiredAgentsItems);
+pruneRetired(playbooksDest, retiredPlaybookItems);
 
 const prefix = dryRun ? '[dry-run] ' : '';
-const codexNote =
-  target === 'all' && !uninstall
-    ? ' (Codex reads ~/.agents/skills natively; skipped ~/.codex/skills to avoid duplicate loading)'
-    : '';
+const notes = [];
+if (target === 'all' && !uninstall) {
+  notes.push('Codex reads ~/.agents/skills natively; skipped ~/.codex/skills to avoid duplicate loading');
+} else if (
+  !uninstall &&
+  target !== 'agents' &&
+  skillItems.some(({ name }) => !fs.existsSync(path.join(harnessSkillDirs.agents, name, 'SKILL.md')))
+) {
+  notes.push('craft-feature.md links sibling ../skills/* under ~/.agents/skills; run --target all or --target agents to populate it');
+}
+const noteSuffix = notes.length > 0 ? ` (${notes.join('; ')})` : '';
+const prunedSuffix = !uninstall && stats.removed > 0 ? `, pruned=${stats.removed}` : '';
 
 if (uninstall) {
   console.log(
@@ -357,6 +411,6 @@ if (uninstall) {
   );
 } else {
   console.log(
-    `${prefix}Install summary: installed=${stats.installed}, updated=${stats.updated}, overwritten=${stats.overwritten}, up-to-date=${stats.upToDate}, conflicts=${stats.conflicts} (targets: ${selectedTargets.join(', ')}; playbooks: ${playbooksDest}).${codexNote}`
+    `${prefix}Install summary: installed=${stats.installed}, updated=${stats.updated}, overwritten=${stats.overwritten}, up-to-date=${stats.upToDate}${prunedSuffix}, conflicts=${stats.conflicts} (targets: ${selectedTargets.join(', ')}; playbooks: ${playbooksDest}).${noteSuffix}`
   );
 }

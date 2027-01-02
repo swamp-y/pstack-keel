@@ -67,7 +67,7 @@
 
 ---
 
-## Case 3: Shipping a High-Bar Core Feature End-to-End (`feature-guidance` -> `review-gate` -> `pr-review` -> `ship`)
+## Case 3: Shipping a High-Bar Core Feature End-to-End (`craft-feature` -> `review-gate` -> `pr-review` -> `ship`)
 
 **Scenario:** Building a complex cross-end workflow (backend state machine + interactive UI with dark/light tokens and transition choreography) where fresh sessions easily miss existing UI shells.
 
@@ -78,9 +78,9 @@ Build the interactive batch approval drawer across API and web frontend.
 
 ```mermaid
 flowchart LR
-    A["1. Trace & Route<br/>feature-guidance -> engineering.md + 3 Contracts"] --> B["2. Lock Skeleton<br/>discuss-first + architect"]
-    B --> C["3. Build & Prove L3<br/>Small units + live browser check + adjacent case"]
-    C --> D["4. review-gate<br/>pr-review R1-R8 + Contracts (max 2 rounds)"]
+    A["1. Check Goal & Challenge<br/>craft-feature: mental-model + sonar + lighthouse + spark"] --> B["2. Agree Reuse & Acceptance<br/>architect + service/stratified principles"]
+    B --> C["3. Build & Prove L3<br/>Small units + live UI/backend check + blind user pass"]
+    C --> D["4. review-gate<br/>pr-review R1-R8 + Reuse/Contracts (max 2 rounds)"]
     D --> E["5. ship<br/>Atomic commits + explicit push gate + PR"]
     style A fill:#1e3a5f,color:#fff,stroke:#3b82f6
     style B fill:#312e81,color:#fff,stroke:#818cf8
@@ -90,8 +90,8 @@ flowchart LR
 ```
 
 **Expected Outcome:**
-- **Stage 1 (`feature-guidance`)** applies only the matching sections of `engineering.md` (e.g. `principle-mental-model-first`, `DESIGN.md`, `principle-stratified-architecture`) after tracing the subsystem, and checks scope plus an adjacent case after verification.
-- **Stage 4 (`review-gate` in authorized pre-commit mode + `pr-review`)** briefs fresh read-only reviewers with ONLY the diff, changed paths, goal, and routed repo contracts (`DESIGN.md`, `REVIEW.md`), grading every applicable clause `Pass | Violated | Unverified | N/A`. Missing live browser proof stays **`Unverified`** (never passed from source reading alone).
+- **Stage 1–2 (`craft-feature`)** opens `principle-mental-model-first`, `sonar`, `lighthouse`, and `spark` alongside repo contracts and project judgment skills (when present) up front, challenges the approach (pulling in `teardown` if prior art or a dependency is in question), and locks reuse targets and observable success/failure/adjacent-case checks before writing code.
+- **Stage 4 (`review-gate` in authorized local/pre-commit mode + `pr-review`)** briefs fresh read-only reviewers with ONLY the diff, changed paths, goal, pre-implementation reuse decisions, acceptance criteria, runtime evidence, and routed repo contracts (`DESIGN.md`, `REVIEW.md`), grading every applicable clause `Pass | Violated | Unverified | N/A`. Missing live browser proof stays **`Unverified`** (never passed from source reading alone).
 - **Stage 5 (`ship`)** resolves the target branch from repo rules (or default branch), organizes atomic commits, asks explicit permission before `git push`, opens a plain-language PR/MR, and watches CI.
 
 ---
@@ -142,7 +142,7 @@ node skills/airlock/scripts/airlock.mjs \
 
 ## Case 6: Re-Converging Long Threads & Offline Visual Explainers (`converge` + `folio`)
 
-- **Long-thread convergence (`/converge`):** Inspects live git/PR/task state first, accounts for every earlier item (**Done / Dropped or Split / Still Open**), and prints one self-contained decision list so you never scroll back through dozens of turns.
+- **Long-thread convergence (`/converge`):** Stays read-only, restores the original goal and latest constraints after detours, verifies completion claims against live evidence, and defaults to one short paragraph plus one line per real blocker (omitting full inventories or unaccepted suggestions unless requested).
 - **Offline visual explainers (`/folio`):** Turns a dense architecture comparison or postmortem into one self-contained offline HTML page with editorial hierarchy, SVG visuals, and static `skills/folio/scripts/verify.mjs` checks.
 
 ---

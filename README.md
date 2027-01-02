@@ -14,7 +14,7 @@
 
 </div>
 
-19 composable engineering skills, 3 workflow playbooks, a portable [`engineering.md`](./engineering.md) decision table, [`scripts/doc-refs.mjs`](./scripts/doc-refs.mjs), and an optional Go L2 guardrail reference pack (`bases/go/` with 9 AST guard templates + multi-module `bases/check-all-drift.mjs`) covering pre-change impact analysis, architecture calibration, multi-perspective code review, repository governance, and safe releases. Core skills work standalone across Agent Skills harnesses and compose cleanly with [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) / [`pstack-claude`](https://github.com/michael-denyer/pstack-claude).
+19 composable engineering skills, 3 workflow playbooks, [`scripts/doc-refs.mjs`](./scripts/doc-refs.mjs), and an optional Go L2 guardrail reference pack (`bases/go/` with 9 AST guard templates + multi-module `bases/check-all-drift.mjs`) covering pre-change impact analysis, architecture calibration, multi-perspective code review, repository governance, and safe releases. Core skills work standalone across Agent Skills harnesses and compose cleanly with [`pstack`](https://github.com/cursor/plugins/tree/main/pstack) / [`pstack-claude`](https://github.com/michael-denyer/pstack-claude).
 
 ---
 
@@ -39,7 +39,7 @@
 | **[`airlock`](./skills/airlock/SKILL.md)** | Guards version release sheets (`airlock.mjs`), enforces Rolling-by-default vs. explicit Downtime declarations, tracks Expand-and-Contract debt across versions, and checks migration diffs. |
 | **[`transplant`](./skills/transplant/SKILL.md)** | Extracts a structure-free behavior dossier (`KEEP`/`ADAPT`/`DROP`) from a legacy repo, then re-implements natively in a fresh context on the target repo's chassis without carrying over rot. |
 
-Browse all 19 skills (8 auto/passive engineering judgment & workflow entries + 11 explicit manual skills) & 3 playbooks in **[Skills Handbook](./docs/skills-guide.md)** (includes `curate`, `converge`, `ship`, `script-it`, `debrief`, `folio`, and 5 passive principles).
+Browse all 19 skills (14 intent-discovered workflow & specialist skills + 5 passive engineering principles) & 3 playbooks in **[Skills Handbook](./docs/skills-guide.md)** (includes `curate`, `converge`, `ship`, `script-it`, `debrief`, `folio`, and 5 passive principles).
 
 ---
 
@@ -47,7 +47,7 @@ Browse all 19 skills (8 auto/passive engineering judgment & workflow entries + 1
 
 ```mermaid
 flowchart LR
-    A["1. Pre-Change Radar<br/>sonar · lighthouse<br/>teardown · spark · discuss-first"] --> B["2. Inner Loop (pstack)<br/>poteto-mode · feature-guidance<br/>architect · tdd · arena"]
+    A["1. Pre-Change Radar<br/>sonar · lighthouse<br/>teardown · spark · discuss-first"] --> B["2. Inner Loop & Feature Delivery<br/>poteto-mode · craft-feature<br/>architect · tdd · arena"]
     B --> C["3. Multi-Lens Review<br/>review-gate -> pr-review R1-R8<br/>+ 3-Contract Compliance"]
     C --> D["4. Safe Delivery<br/>airlock · ship"]
     E["Repo Keel & Guardrails<br/>keel · curate · doc-refs · bases/go"] -. "L1-L3 Mechanical Checks" .-> B
@@ -93,7 +93,7 @@ npx skills add -g swamp-y/pstack-keel --skill sonar
 npx skills add -g swamp-y/pstack-keel --skill lighthouse
 ```
 
-**Or install the full pack (all 19 skills + 3 playbooks + `engineering.md` + `doc-refs.mjs` + ownership-safe uninstall):**
+**Or install the full pack (all 19 skills + 3 playbooks + `doc-refs.mjs` + ownership-safe uninstall):**
 
 ```bash
 git clone https://github.com/swamp-y/pstack-keel.git
@@ -102,7 +102,7 @@ cd pstack-keel
 # Preview links and detect any name conflicts before touching disk
 node scripts/install.mjs --target all --dry-run
 
-# Install all 19 skills, 3 playbooks, engineering.md & doc-refs.mjs (skips foreign entries with the same name)
+# Install all 19 skills, 3 playbooks & doc-refs.mjs (skips foreign entries with the same name)
 node scripts/install.mjs --target all
 ```
 

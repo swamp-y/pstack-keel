@@ -1,7 +1,6 @@
 ---
 name: folio
-disable-model-invocation: true
-description: "Manual ONLY (/folio). Turn a complex breakdown into one self-contained offline HTML visual explainer with editorial typography, inline SVG/interactive visuals, and verify.mjs static checks."
+description: "Build one offline HTML explainer."
 ---
 
 # Folio

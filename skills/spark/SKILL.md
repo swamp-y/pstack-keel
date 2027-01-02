@@ -1,7 +1,6 @@
 ---
 name: spark
-disable-model-invocation: true
-description: "Manual ONLY (/spark). Find a small interaction improvement or a decision-changing design move using existing state, then give the cheapest way to disprove it."
+description: "Find simpler designs or interaction improvements."
 ---
 
 # Spark

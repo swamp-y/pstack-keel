@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > **Redistribution & Attribution Scope**
-> `pstack-keel` is an independent MIT-licensed project. It does **not** redistribute upstream `pstack` plugin packages or third-party skill files. Playbook extensions (`playbooks/feature-guidance.md`, `playbooks/review-gate.md`, `playbooks/discuss-first.md`) intentionally include short upstream step-title anchors solely so `pstack`'s extension mechanism can attach cleanly at the right step.
+> `pstack-keel` is an independent MIT-licensed project. It does **not** redistribute upstream `pstack` plugin packages or third-party skill files. Playbook extensions (`playbooks/review-gate.md`, `playbooks/discuss-first.md`) intentionally include short upstream step-title anchors solely so `pstack`'s extension mechanism can attach cleanly at the right step (`playbooks/craft-feature.md` is standalone).
 
 We credit upstream ecosystems and community inspirations transparently and encourage users to explore and install the original projects directly.
 
@@ -23,7 +23,7 @@ Install these directly from their authors if you want the full stack; `pstack-ke
 
 | Companion Skill | Upstream Repository | Complementary Role |
 | --- | --- | --- |
-| `ce-simplify-code` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) | Optional pre-review simplification pass alongside `engineering.md`. |
+| `ce-simplify-code` | [EveryInc/compound-engineering-plugin](https://github.com/EveryInc/compound-engineering-plugin) | Optional pre-review simplification pass alongside `review-gate`. |
 | `impeccable` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Optional live browser UI/UX design critique complementing `pr-review` R7 and `folio`. |
 | `codebase-design` & `domain-modeling` | [mattpocock/skills](https://github.com/mattpocock/skills) | Deep-module design vocabulary and glossary/ADR modeling paired with `principle-stratified-architecture`. |
 | `module-boundaries` | [codybrom/clairvoyance](https://github.com/codybrom/clairvoyance) | Evaluating when tightly coupled modules should merge or split. |

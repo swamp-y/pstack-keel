@@ -1,14 +1,18 @@
 ---
 name: principle-mental-model-first
 user-invocable: false
-description: "UI nav, settings, forms, tables, uploads, CLI, docs: block Conway leaks, align Jakob's Law mental models, close state loops, push back."
+description: "Deciding what a feature, page, flow, CLI, API or doc should be, or why it feels unintuitive: start from the user's job, not internal structure."
 ---
 
 # Mental Model First
 
-Users spend most of their time in mainstream products, not inside your codebase. Organize every human-facing surface around the consumer's immediate task, never your internal service or database layout.
+People arrive with a job to finish and an idea of how it should work. They judge the result by how well it fits both, and never see the structure behind it.
 
-- **Anti-Conway projection:** Never mirror backend microservices, DB tables, internal registers, or contributor recipes (`add-table`, `add-endpoint`) onto end-user menus, tenant settings, or public docs. Group by actor role and task frequency (e.g., platform supply vs tenant self-service vs personal ergonomics; adopter vs maintainer).
-- **Jakob's Law baseline:** Default to mainstream conventions from top-tier products (Linear, Stripe, Vercel, OpenAI, Astro/Diátaxis)—page-level unified save bar instead of per-card save buttons, distinct file-list vs image-crop uploaders, consistent table alignment/actions, Diátaxis public docs—unless proven domain evidence demands deviation.
-- **Closed-loop lifecycle:** Never ship dead controls, create-only dead ends, hidden capabilities without discoverable entry points, or flicker-prone view transitions; pair every interactive state with explicit loading, empty, error, and unauthorized UX.
-- **Opinionated pushback:** When an existing layout or user suggestion violates mainstream mental models or leaks cross-plane complexity, call it out in the first sentence with concrete evidence and propose the cleaner standard—never flatter and patch on top of a broken structure.
+- **Start from the job.** Before layout or wording, state who arrives, what they want to finish and what tells them it worked. If nobody can say, question whether the thing should exist.
+- **Derive the shape, never inherit it.** Storage, services, team boundaries and the current design explain how the system works, not how the job works. Derive concepts, grouping and order from the job, then map them to the internals. When one job is scattered, or people must supply what the system already knows, fix the flow before the wording.
+- **Use what people already know.** Follow the convention established for the same job elsewhere, checked at its source. Borrow the reason, not the look. Deviate only for a gain you can show.
+- **Spend attention where it matters.** Give the common path sound defaults and few decisions. Keep rare controls reachable and out of the way.
+- **Make state and next step visible.** People can always tell what is in effect and why, what they can do next, and how to undo or recover, including when things are empty, slow, failed or denied.
+- **Preserve continuity.** Changes keep people's place, input, focus and usable content. Content they may no longer access disappears at once.
+- **Treat a complaint as a sample.** Name the assumption that produced it, find where else that assumption was made, and correct it at the source. Report the wider set even when only one case is in scope.
+- **Prove it with the job.** Give someone who does not know the implementation only the goal. Where they stop, guess or backtrack, treat it as a likely design flaw and investigate. Passing tests and visual polish do not substitute for this.

@@ -28,7 +28,7 @@ flowchart TB
 
 | Responsibility | Handled By `pstack` / `pstack-claude` | Handled By `pstack-keel` |
 | --- | --- | --- |
-| Core coding loop & prototyping | `poteto-mode`, `architect`, `arena`, `tdd`, `deslop`, `unslop` | `feature-guidance` routes matching sections of `engineering.md` into `feature` |
+| Core coding loop & prototyping | `poteto-mode`, `feature` (routine features), `architect`, `arena`, `tdd`, `deslop`, `unslop` | Standalone `craft-feature` playbook for core modules, cross-app flows, and complex interaction redesigns |
 | Pre-change impact & decision calibration | `blast-radius` (post-edit check) | `sonar`, `lighthouse`, `teardown`, `spark`, `discuss-first` (pre-edit) |
 | Repository architecture health & docs | `correct`, `no-prose` | `keel`, `curate`, `scripts/doc-refs.mjs`, `bases/check-all-drift.mjs` + `bases/go/` |
 | Pre-commit & PR/MR review | `interrogate`, `thermos`, `opening-a-pr` | `review-gate` (extends `opening-a-pr`) + self-contained `pr-review` (`R1–R8`) |
@@ -38,7 +38,7 @@ flowchart TB
 
 | Pair | When to Use `pstack-keel` | When to Use Native `pstack` |
 | --- | --- | --- |
-| `converge` vs. `ketchup` | Full-thread live-verified accounting of every earlier task & decision | Catching up on what changed since your last message |
+| `converge` vs. `ketchup` | Restoring original goals, latest constraints, and real blockers after a detour (read-only; concise by default, full inventory on request) | Catching up on what changed since your last message |
 | `debrief` vs. `teach` | Extracting transferable, standard-grounded systems knowledge from a problem | Explaining how/why the current code or change works |
 | `discuss-first` vs. `interrogate` | Settling open product/design choices collaboratively before locking a multi-phase plan | Adversarially stress-testing an already-proposed design or diff |
 | `script-it` vs. `automate-me` | Turning repeated manual CLI/ops steps into a deterministic tested script | Capturing personal working preferences into a `-mode` skill |
@@ -58,7 +58,7 @@ flowchart TB
 3. **How the two layers compose:**
    - **Skills:** `pstack-keel` skills list `Optional helpers` pointing to `pstack` skills (`unslop`, `technical-writing`, `correct`, `reflect`, `architect`, `arena`, `tdd`) when present.
    - **Playbooks:** `pstack`'s `poteto-mode` discovers user playbooks in `~/.agents/playbooks/`:
-     - `feature-guidance.md` extends bundled `feature`.
+     - `craft-feature.md` is a standalone high-bar feature playbook (`extends:` empty), keeping routine features on `pstack`'s bundled `feature`.
      - `review-gate.md` extends bundled `opening-a-pr`.
      - `discuss-first.md` extends bundled `multi-phase-plan`.
 4. After upgrading `pstack-claude`, verify playbook anchors still match upstream wording:
@@ -73,7 +73,7 @@ flowchart TB
 Core skills work independently across Agent Skills-compatible harnesses, subject to each capability's normal environment prerequisites:
 
 - **`pr-review`** carries all 8 domain rubrics (`skills/pr-review/references/01..08`) inline.
-- **`review-gate.md`** and **`feature-guidance.md`** work with built-in fallbacks when `impeccable`, `architect`, or `arena` are not installed.
+- **`review-gate.md`** and **`craft-feature.md`** work with built-in fallbacks when `impeccable`, `architect`, or helper subagents are not installed.
 - **Helper script prerequisites:** `skills/sonar/scripts/cochange.mjs`, `scripts/doc-refs.mjs`, and `skills/airlock/scripts/airlock.mjs --diff-base` require `git`; `skills/teardown/scripts/stack.mjs --online` requires network access to public registries; `bases/go/` requires Go and `golangci-lint`; `skills/folio/scripts/verify.mjs` requires only Node.js 20+.
 
 ---

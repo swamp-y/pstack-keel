@@ -1,7 +1,6 @@
 ---
 name: transplant
-disable-model-invocation: true
-description: "Manual ONLY (/transplant). Port behavior across repositories with a behavior-only dossier, isolated implementation, parity cases and no added legacy debt."
+description: "Port a feature across repositories. Preserve behavior, not legacy debt."
 ---
 
 # Transplant (Clean-Room Porting & Debt Repayment)

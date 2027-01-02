@@ -1,7 +1,6 @@
 ---
 name: ship
-disable-model-invocation: true
-description: "Manual ONLY (/ship). Deliver finished work from local edits to an evidence-backed PR/MR: verify target branch, run affected fast checks, atomic commits, authorized push, plain-language PR & CI watch."
+description: "Prepare finished changes for a PR/MR. Respect commit and push authorization."
 ---
 
 # Ship
@@ -26,8 +25,9 @@ Handle the last mile from finished local edits to a clean, review-ready PR/MR. R
    - If the diff is high-risk (migrations, auth, billing, core pipelines, or `> ~300` lines), note a 1-line opt-in `pr-review` offer at Step 4.
 3. **`airlock` handoff (when applicable):**
    - If the repo uses release sheets and the diff adds migrations, env vars, or prod config changes, offer a 1-line release-sheet log. On release/hotfix PRs/MRs, run `airlock` `--phase pre --brief` and block on red gate.
-4. **Atomic commits & explicit push checkpoint:**
-   - Group into clean atomic Conventional Commits (`type(scope): concise summary`).
+4. **Atomic commits & explicit commit/push checkpoints:**
+   - If committing is not yet authorized, present the proposed atomic commit grouping, target branch, and exact check results first and **wait for explicit authorization before `git commit`**.
+   - Once authorized to commit, group into clean atomic Conventional Commits (`type(scope): concise summary`).
    - Present one compact pre-push summary (`source -> target`, existing PR/MR status, commit list, exact check results, optional `pr-review` / test-branch / hotfix back-merge prompts) and **wait for explicit authorization before `git push`**.
 5. **Open/update plain-language PR/MR & watch CI:**
    - Write a human-readable PR/MR body: 2–3 sentence plain-language summary of what changed and affected user/system flows, risk/migration notes, and exact verification commands/exit codes.
